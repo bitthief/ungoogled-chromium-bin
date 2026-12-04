@@ -8,3 +8,7 @@ gpu-adapter-blocklist/0004-gpu-adapter-blocklist-media-webnn-xr-ozone.patch
 
 # CPU target and optimization level (build arguments in args/optimization.gn).
 optimization/cpu-target-and-o3.patch
+
+# Codecs: HEVC, MPEG-2, AC-3 and E-AC-3 through ffmpeg (args/codecs.gn).
+codecs/ffmpeg-hevc-ac3-eac3-decoders.patch
+codecs/media-hevc-mpeg2-ac3-eac3.patch
