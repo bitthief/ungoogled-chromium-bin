@@ -1,5 +1,6 @@
 # Patches applied after upstream's own series, in this order. One path per line,
-# relative to this folder; '#' starts a comment.
+# relative to this folder; '#' starts a comment. The first path component is the
+# patch's group; groups.txt chooses the groups a build takes.
 gpu-adapter-blocklist/0001-gpu-adapter-blocklist-core.patch
 gpu-adapter-blocklist/0002-gpu-adapter-blocklist-angle.patch
 gpu-adapter-blocklist/0003-gpu-adapter-blocklist-dawn.patch
