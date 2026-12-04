@@ -362,4 +362,6 @@ jobs:
         run: |
           test "$(git -C ungoogled-chromium rev-parse HEAD)" = "$UNGOOGLED_SHA"
           python3 _ours/scripts/inject.py linux .
+      - name: Fetch appimagetool without GitHub's API
+        run: python3 _ours/scripts/package_fetch.py .
       - uses: ./.github/actions/package

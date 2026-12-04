@@ -25,7 +25,9 @@ series.
 The workflows in `.github/workflows` run on GitHub's hosted runners:
 
 - `build-linux`: the portable Linux build (AppImage and tar.xz artifacts);
-- `build-windows`: the Windows x64 build (installer and zip artifacts).
+- `build-windows`: the Windows x64 build (installer and zip artifacts);
+- `package-linux`: packages the build tree of an earlier `build-linux` run again,
+  without compiling (push the built commit as `package/linux/<run id>`).
 
 Each checks out upstream's packaging at the commit pinned in the workflow's
 `env`, checks this repository out beside it, and runs `scripts/inject.py`, which

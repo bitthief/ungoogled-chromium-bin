@@ -1,0 +1,102 @@
+# Packages a finished build-linux compile again, without compiling: it takes the
+# build tree a build-linux run left behind (the artifact build-cache-<arch>, kept
+# 90 days) and runs upstream's packaging on it. For a run whose compile passed
+# and whose package job failed for a reason outside the build.
+#
+# Started by pushing the commit the build ran from as a branch named
+# package/linux/<run id of the build-linux run>, or by hand (Actions > Run
+# workflow) with that run id. The steps after the download are those of
+# upstream's .github/actions/package, which can only read its own run's artifact.
+name: package-linux
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: the build-linux run whose build tree is packaged
+        required: true
+  push:
+    branches:
+      - 'package/linux/**'
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: package-linux-${{ github.ref }}
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  ARCH: x86_64
+  # ungoogled-chromium-portablelinux 158.0.8127.107-1
+  UPSTREAM_SHA: f3ab338b327424bff81c5dcdfb228188a1f9ae8d
+  # its ungoogled-chromium submodule (158.0.8127.107-1)
+  UNGOOGLED_SHA: 643d2e496b5d3ba60edac287e2fd9a04c8d08dbf
+
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Name the build run
+        id: run
+        env:
+          INPUT_RUN_ID: ${{ inputs.run_id }}
+        run: |
+          id="${INPUT_RUN_ID:-${GITHUB_REF_NAME##*/}}"
+          [[ "$id" =~ ^[0-9]+$ ]] || { echo "not a run id: '$id'" >&2; exit 1; }
+          echo "id=$id" >> "$GITHUB_OUTPUT"
+      - name: Check out upstream's packaging at the pinned commit
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          repository: ungoogled-software/ungoogled-chromium-portablelinux
+          ref: ${{ env.UPSTREAM_SHA }}
+          submodules: true
+      - name: Check out this repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          path: _ours
+      - name: Add our patches
+        run: |
+          test "$(git -C ungoogled-chromium rev-parse HEAD)" = "$UNGOOGLED_SHA"
+          python3 _ours/scripts/inject.py linux .
+      - name: Fetch appimagetool without GitHub's API
+        run: python3 _ours/scripts/package_fetch.py .
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+      - name: Download the build tree of the named run
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: build-cache-${{ env.ARCH }}
+          path: .github/cache/
+          run-id: ${{ steps.run.outputs.id }}
+          github-token: ${{ github.token }}
+      - name: Import build cache
+        run: bash ./.github/scripts/import-cache.sh
+      - name: Package as AppImage with Docker
+        run: bash ./package/docker-package.sh
+      - name: List build artifacts
+        run: ls -la build
+      - name: Get version info
+        id: version
+        run: |
+          chromium_version=$(cat ungoogled-chromium/chromium_version.txt)
+          ungoogled_revision=$(cat ungoogled-chromium/revision.txt)
+          echo "version=${chromium_version}-${ungoogled_revision}" >> "$GITHUB_OUTPUT"
+      - name: Upload AppImage artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: ungoogled-chromium-${{ steps.version.outputs.version }}-${{ env.ARCH }}-AppImage
+          path: build/release/ungoogled-chromium-${{ steps.version.outputs.version }}-${{ env.ARCH }}.AppImage*
+          if-no-files-found: error
+          compression-level: 0
+      - name: Upload tar.xz artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: ungoogled-chromium-${{ steps.version.outputs.version }}-${{ env.ARCH }}-linux
+          path: build/release/ungoogled-chromium-${{ steps.version.outputs.version }}-${{ env.ARCH }}_linux.tar.xz
+          if-no-files-found: error
+          compression-level: 0
