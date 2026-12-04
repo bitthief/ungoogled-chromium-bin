@@ -12,3 +12,19 @@ optimization/cpu-target-and-o3.patch
 # Codecs: HEVC, MPEG-2, AC-3 and E-AC-3 through ffmpeg (args/codecs.gn).
 codecs/ffmpeg-hevc-ac3-eac3-decoders.patch
 codecs/media-hevc-mpeg2-ac3-eac3.patch
+
+# Usability: flags and defaults. Keep flag-entries.patch last.
+usability/auto-dark-mode.patch
+usability/encrypted-client-hello.patch
+usability/custom-tab-width.patch
+usability/open-omnibox-url-in-new-tab.patch
+usability/increase-dnr-limits.patch
+usability/parallel-downloading.patch
+usability/quiet-notification-defaults.patch
+usability/disable-ai-entrypoints.patch
+usability/disable-feature-promos.patch
+usability/double-click-close-tab.patch
+usability/right-click-close-tab.patch
+usability/hover-activate-tab.patch
+usability/open-bookmarks-in-new-tab.patch
+usability/flag-entries.patch
