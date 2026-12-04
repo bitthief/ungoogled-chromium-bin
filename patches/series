@@ -5,3 +5,6 @@ gpu-adapter-blocklist/0001-gpu-adapter-blocklist-core.patch
 gpu-adapter-blocklist/0002-gpu-adapter-blocklist-angle.patch
 gpu-adapter-blocklist/0003-gpu-adapter-blocklist-dawn.patch
 gpu-adapter-blocklist/0004-gpu-adapter-blocklist-media-webnn-xr-ozone.patch
+
+# CPU target and optimization level (build arguments in args/optimization.gn).
+optimization/cpu-target-and-o3.patch
