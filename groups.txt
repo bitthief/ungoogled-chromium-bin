@@ -1,0 +1,4 @@
+# The patch groups a build takes, one per line: the first path component of the
+# entries in patches/series, or the name of an args/<group>.gn file. A build
+# started by hand can name its groups instead.
+gpu-adapter-blocklist

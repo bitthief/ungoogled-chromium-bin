@@ -1,6 +1,30 @@
 # Patches applied after upstream's own series, in this order. One path per line,
-# relative to this folder; '#' starts a comment.
+# relative to this folder; '#' starts a comment. The first path component is the
+# patch's group; groups.txt chooses the groups a build takes.
 gpu-adapter-blocklist/0001-gpu-adapter-blocklist-core.patch
 gpu-adapter-blocklist/0002-gpu-adapter-blocklist-angle.patch
 gpu-adapter-blocklist/0003-gpu-adapter-blocklist-dawn.patch
 gpu-adapter-blocklist/0004-gpu-adapter-blocklist-media-webnn-xr-ozone.patch
+
+# CPU target and optimization level (build arguments in args/optimization.gn).
+optimization/cpu-target-and-o3.patch
+
+# Codecs: HEVC, MPEG-2, AC-3 and E-AC-3 through ffmpeg (args/codecs.gn).
+codecs/ffmpeg-hevc-ac3-eac3-decoders.patch
+codecs/media-hevc-mpeg2-ac3-eac3.patch
+
+# Usability: flags and defaults. Keep flag-entries.patch last.
+usability/auto-dark-mode.patch
+usability/encrypted-client-hello.patch
+usability/custom-tab-width.patch
+usability/open-omnibox-url-in-new-tab.patch
+usability/increase-dnr-limits.patch
+usability/parallel-downloading.patch
+usability/quiet-notification-defaults.patch
+usability/disable-ai-entrypoints.patch
+usability/disable-feature-promos.patch
+usability/double-click-close-tab.patch
+usability/right-click-close-tab.patch
+usability/hover-activate-tab.patch
+usability/open-bookmarks-in-new-tab.patch
+usability/flag-entries.patch
