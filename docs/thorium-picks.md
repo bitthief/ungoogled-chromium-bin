@@ -6,7 +6,9 @@ stays on ungoogled-chromium and takes from Thorium the parts that fit: compiler
 optimization, codecs, and interface flags.
 
 Source: Thorium commit `e37a4747` (its last one written against Chromium 158,
-`158.0.8127.106`), BSD-3-Clause, see `licenses/Thorium-LICENSE.md`. The HEVC
+`158.0.8127.106`), distributed under BSD-3-Clause, see
+`licenses/Thorium-LICENSE.md`. Thorium's own inventory says that not every patch's
+origin has been reviewed; where a patch names an earlier author, its text is kept. The HEVC
 patches follow
 [StaZhu/enable-chromium-hevc-hardware-decoding](https://github.com/StaZhu/enable-chromium-hevc-hardware-decoding)
 (MIT, `licenses/enable-chromium-hevc-hardware-decoding-LICENSE`). Each patch
@@ -56,6 +58,9 @@ packaging already builds this way; upstream's Linux packaging does not. No patch
 | `ffmpeg-hevc-ac3-eac3-decoders.patch` | ffmpeg built with the HEVC decoder and parser and the AC-3 and E-AC-3 decoders, parsers and demuxers |
 | `media-hevc-mpeg2-ac3-eac3.patch` | Chromium uses them: HEVC and MPEG-2 video, AC-3 and E-AC-3 audio in software; WebRTC H.265 L1T2/L1T3 |
 
+HLS playback needs nothing: `enable_hls_demuxer` follows `proprietary_codecs`,
+which upstream's packaging already sets.
+
 `args/codecs.gn` sets `enable_platform_ac3_eac3_audio=true`. These formats are
 patent-encumbered in some countries; whether you may use them is for you to
 check.
@@ -82,7 +87,7 @@ Changed defaults:
 | `increase-dnr-limits` | higher declarativeNetRequest rule limits for content-blocking extensions |
 | `parallel-downloading` | parallel downloading on |
 | `quiet-notification-defaults` | quiet notification permission prompts |
-| `disable-ai-entrypoints` | DevTools AI features, Glic, Compose and the AI mode buttons off |
+| `disable-ai-entrypoints` | the Glic toolbar pin, the AI-mode button in the address bar and one Lens feature off |
 | `disable-feature-promos` | no in-product promotion bubbles |
 
 `flag-entries.patch` registers the flags and must stay last in the group.

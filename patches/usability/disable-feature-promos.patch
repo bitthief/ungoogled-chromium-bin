@@ -1,6 +1,7 @@
 # No in-product feature promotion bubbles.
 #
-# From Thorium at e37a4747 (158.0.8127.106): disable-feature-promos.patch; BSD-3-Clause, Alex313031.
+# From Thorium at e37a4747 (158.0.8127.106): disable-feature-promos.patch; as distributed by Thorium
+# under BSD-3-Clause.
 
 --- a/components/user_education/common/feature_promo/impl/feature_promo_controller_impl.cc
 +++ b/components/user_education/common/feature_promo/impl/feature_promo_controller_impl.cc

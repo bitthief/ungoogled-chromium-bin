@@ -4,7 +4,8 @@
 # From Thorium at e37a4747 (158.0.8127.106): enable-hevc-ffmpeg-decoding.patch (after
 # StaZhu/enable-chromium-hevc-hardware-decoding, MIT),
 # enable-mpeg2-ac3-eac3-decoding.patch and
-# enable-webrtc-h265-l1t2-l1t3-by-default.patch; BSD-3-Clause, Alex313031.
+# enable-webrtc-h265-l1t2-l1t3-by-default.patch; as distributed by Thorium
+# under BSD-3-Clause.
 # Needs enable_platform_ac3_eac3_audio=true (args/codecs.gn).
 
 --- a/media/base/supported_types.cc

@@ -1,6 +1,7 @@
 # Linux: --auto-dark-mode follows the GTK theme's light or dark colours.
 #
-# From Thorium at e37a4747 (158.0.8127.106): add-flag-for-auto-dark-mode.patch; BSD-3-Clause, Alex313031.
+# From Thorium at e37a4747 (158.0.8127.106): add-flag-for-auto-dark-mode.patch; as distributed by Thorium
+# under BSD-3-Clause.
 
 --- a/ui/gtk/native_theme_gtk.cc
 +++ b/ui/gtk/native_theme_gtk.cc

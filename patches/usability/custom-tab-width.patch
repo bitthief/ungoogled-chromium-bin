@@ -1,6 +1,7 @@
 # --custom-tab-width=60|120|180|240|300|400 sets the standard tab width.
 #
-# From Thorium at e37a4747 (158.0.8127.106): custom-tab-width.patch; BSD-3-Clause, Alex313031.
+# From Thorium at e37a4747 (158.0.8127.106): custom-tab-width.patch; as distributed by Thorium
+# under BSD-3-Clause.
 
 --- a/chrome/browser/ui/tabs/tab_style.cc
 +++ b/chrome/browser/ui/tabs/tab_style.cc
