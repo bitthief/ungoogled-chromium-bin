@@ -1,6 +1,7 @@
 # Feature HoverActivateTab: hovering a tab for hover_delay_ms activates it.
 #
-# From Thorium at e37a4747 (158.0.8127.106): add-flag-for-hover-activate-tab.patch; BSD-3-Clause, Alex313031.
+# From Thorium at e37a4747 (158.0.8127.106): add-flag-for-hover-activate-tab.patch; as distributed by Thorium
+# under BSD-3-Clause.
 
 --- a/chrome/browser/ui/ui_features.cc
 +++ b/chrome/browser/ui/ui_features.cc

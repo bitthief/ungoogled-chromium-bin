@@ -1,6 +1,7 @@
 # Quiet notification permission prompts by default.
 #
-# From Thorium at e37a4747 (158.0.8127.106): quiet-notification-defaults.patch; BSD-3-Clause, Alex313031.
+# From Thorium at e37a4747 (158.0.8127.106): quiet-notification-defaults.patch; as distributed by Thorium
+# under BSD-3-Clause.
 
 --- a/chrome/browser/permissions/quiet_notification_permission_ui_state.cc
 +++ b/chrome/browser/permissions/quiet_notification_permission_ui_state.cc

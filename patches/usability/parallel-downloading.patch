@@ -1,6 +1,7 @@
 # Parallel downloading on by default.
 #
-# From Thorium at e37a4747 (158.0.8127.106): enable-parallel-downloading-by-default.patch; BSD-3-Clause, Alex313031.
+# From Thorium at e37a4747 (158.0.8127.106): enable-parallel-downloading-by-default.patch; as distributed by Thorium
+# under BSD-3-Clause.
 
 --- a/components/download/public/common/download_features.cc
 +++ b/components/download/public/common/download_features.cc

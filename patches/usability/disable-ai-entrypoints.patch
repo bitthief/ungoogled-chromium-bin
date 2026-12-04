@@ -1,6 +1,8 @@
-# AI entry points (DevTools AI, Glic, Compose, AI mode buttons) off by default.
+# AI entry points off by default: the Glic toolbar pin, the AI-mode button in
+# the address bar and the Lens overlay feature the patch names.
 #
-# From Thorium at e37a4747 (158.0.8127.106): disable-ai-entrypoints-by-default.patch; BSD-3-Clause, Alex313031.
+# From Thorium at e37a4747 (158.0.8127.106): disable-ai-entrypoints-by-default.patch; as distributed by Thorium
+# under BSD-3-Clause.
 
 --- a/chrome/browser/glic/glic_pref_names.cc
 +++ b/chrome/browser/glic/glic_pref_names.cc
