@@ -28,12 +28,16 @@ arguments, a file under `args/`.
 | Argument | Set to | Meaning |
 |---|---|---|
 | `ucb_x86_march` | `x86-64-v3` | instruction set of all x64 code: AVX, AVX2, FMA, BMI1/2, F16C, LZCNT, MOVBE |
-| `ucb_x86_mtune` | `znver3` | the CPU the code is scheduled for (AMD Zen 3) |
+| `ucb_x86_mtune` | `znver3`, Linux only | the CPU the code is scheduled for (AMD Zen 3) |
 | `ucb_optimize_o3` | `true` | `-O3` instead of `-O2` where Chromium optimizes for speed |
 
 On Windows the instruction set is given as `/arch:AVX2` (clang-cl's Haswell
 target, which contains x86-64-v3): a `/clang:-march` would override the `/arch`
 of the few files Chromium compiles for AVX-512.
+
+The tuning is set in `args/optimization.linux.gn` and not on Windows: with
+`-mtune=znver3` Chromium 158's compiler produces a `base` object the Windows
+linker rejects (`Missing .seh_endepilogue in logging::GetVlogLevelHelper`).
 
 The binary needs a CPU with x86-64-v3 (Intel Haswell or later, AMD Excavator or
 later). It runs on any such CPU; only the tuning is specific to Zen 3.

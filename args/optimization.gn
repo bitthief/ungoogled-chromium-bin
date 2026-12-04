@@ -1,5 +1,4 @@
 # x86-64-v3 (AVX2, FMA, BMI2) is the instruction set; every CPU that runs the
-# build, including the CI runners, must have it. znver3 is tuning only.
+# build, including the CI runners, must have it.
 ucb_x86_march="x86-64-v3"
-ucb_x86_mtune="znver3"
 ucb_optimize_o3=true

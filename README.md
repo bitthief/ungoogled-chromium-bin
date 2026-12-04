@@ -16,7 +16,7 @@ Nothing here is affiliated with or endorsed by the ungoogled-chromium project.
 | Patch set | What it adds |
 |---|---|
 | [gpu-adapter-blocklist](docs/gpu-adapter-blocklist.md) | `--gpu-adapter-blocklist=<vendor>:<device>[,...]`: GPU adapters the browser must not create a device on |
-| [optimization, pgo, codecs, usability, privacy](docs/thorium-picks.md) | taken from or modelled on Thorium: an AVX2 build tuned for AMD Zen 3 with `-O3`, profile-guided optimization on Linux, HEVC/MPEG-2/AC-3 decoding, tab and bookmark flags, DNS-over-HTTPS hardening |
+| [optimization, pgo, codecs, usability, privacy](docs/thorium-picks.md) | taken from or modelled on Thorium: an AVX2 build with `-O3` (on Linux tuned for AMD Zen 3), profile-guided optimization on Linux, HEVC/MPEG-2/AC-3 decoding, tab and bookmark flags, DNS-over-HTTPS hardening |
 
 `patches/series` lists the patches in the order they are applied, after
 upstream's own series. The first path component is the patch's group, and
