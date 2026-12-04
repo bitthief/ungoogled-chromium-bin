@@ -8,6 +8,11 @@
 name: build-linux
 on:
   workflow_dispatch:
+    inputs:
+      groups:
+        description: 'Patch groups, comma-separated (empty: groups.txt)'
+        required: false
+        default: ''
   push:
     branches:
       - 'build/linux/**'
@@ -25,6 +30,8 @@ defaults:
     shell: bash
 
 env:
+  # empty for a push: groups.txt of the pushed commit decides
+  UCB_GROUPS: ${{ inputs.groups }}
   ARCH: x86_64
   # ungoogled-chromium-portablelinux 158.0.8127.107-1
   UPSTREAM_SHA: f3ab338b327424bff81c5dcdfb228188a1f9ae8d
@@ -50,7 +57,7 @@ jobs:
         shell: bash
         run: |
           test "$(git -C ungoogled-chromium rev-parse HEAD)" = "$UNGOOGLED_SHA"
-          python3 _ours/scripts/inject.py linux .
+          python3 _ours/scripts/inject.py linux . "$UCB_GROUPS"
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
       - name: Build and cache Docker image
@@ -94,7 +101,7 @@ jobs:
         shell: bash
         run: |
           test "$(git -C ungoogled-chromium rev-parse HEAD)" = "$UNGOOGLED_SHA"
-          python3 _ours/scripts/inject.py linux .
+          python3 _ours/scripts/inject.py linux . "$UCB_GROUPS"
       - uses: ./.github/actions/build
         id: build
         with:
@@ -121,7 +128,7 @@ jobs:
         shell: bash
         run: |
           test "$(git -C ungoogled-chromium rev-parse HEAD)" = "$UNGOOGLED_SHA"
-          python3 _ours/scripts/inject.py linux .
+          python3 _ours/scripts/inject.py linux . "$UCB_GROUPS"
       - uses: ./.github/actions/build
         id: build
         with:
@@ -148,7 +155,7 @@ jobs:
         shell: bash
         run: |
           test "$(git -C ungoogled-chromium rev-parse HEAD)" = "$UNGOOGLED_SHA"
-          python3 _ours/scripts/inject.py linux .
+          python3 _ours/scripts/inject.py linux . "$UCB_GROUPS"
       - uses: ./.github/actions/build
         id: build
         with:
@@ -175,7 +182,7 @@ jobs:
         shell: bash
         run: |
           test "$(git -C ungoogled-chromium rev-parse HEAD)" = "$UNGOOGLED_SHA"
-          python3 _ours/scripts/inject.py linux .
+          python3 _ours/scripts/inject.py linux . "$UCB_GROUPS"
       - uses: ./.github/actions/build
         id: build
         with:
@@ -202,7 +209,7 @@ jobs:
         shell: bash
         run: |
           test "$(git -C ungoogled-chromium rev-parse HEAD)" = "$UNGOOGLED_SHA"
-          python3 _ours/scripts/inject.py linux .
+          python3 _ours/scripts/inject.py linux . "$UCB_GROUPS"
       - uses: ./.github/actions/build
         id: build
         with:
@@ -229,7 +236,7 @@ jobs:
         shell: bash
         run: |
           test "$(git -C ungoogled-chromium rev-parse HEAD)" = "$UNGOOGLED_SHA"
-          python3 _ours/scripts/inject.py linux .
+          python3 _ours/scripts/inject.py linux . "$UCB_GROUPS"
       - uses: ./.github/actions/build
         id: build
         with:
@@ -256,7 +263,7 @@ jobs:
         shell: bash
         run: |
           test "$(git -C ungoogled-chromium rev-parse HEAD)" = "$UNGOOGLED_SHA"
-          python3 _ours/scripts/inject.py linux .
+          python3 _ours/scripts/inject.py linux . "$UCB_GROUPS"
       - uses: ./.github/actions/build
         id: build
         with:
@@ -283,7 +290,7 @@ jobs:
         shell: bash
         run: |
           test "$(git -C ungoogled-chromium rev-parse HEAD)" = "$UNGOOGLED_SHA"
-          python3 _ours/scripts/inject.py linux .
+          python3 _ours/scripts/inject.py linux . "$UCB_GROUPS"
       - uses: ./.github/actions/build
         id: build
         with:
@@ -310,7 +317,7 @@ jobs:
         shell: bash
         run: |
           test "$(git -C ungoogled-chromium rev-parse HEAD)" = "$UNGOOGLED_SHA"
-          python3 _ours/scripts/inject.py linux .
+          python3 _ours/scripts/inject.py linux . "$UCB_GROUPS"
       - uses: ./.github/actions/build
         id: build
         with:
@@ -335,7 +342,7 @@ jobs:
         shell: bash
         run: |
           test "$(git -C ungoogled-chromium rev-parse HEAD)" = "$UNGOOGLED_SHA"
-          python3 _ours/scripts/inject.py linux .
+          python3 _ours/scripts/inject.py linux . "$UCB_GROUPS"
       - uses: ./.github/actions/build
         id: build
         with:
@@ -361,7 +368,7 @@ jobs:
         shell: bash
         run: |
           test "$(git -C ungoogled-chromium rev-parse HEAD)" = "$UNGOOGLED_SHA"
-          python3 _ours/scripts/inject.py linux .
+          python3 _ours/scripts/inject.py linux . "$UCB_GROUPS"
       - name: Fetch appimagetool without GitHub's API
         run: python3 _ours/scripts/package_fetch.py .
       - uses: ./.github/actions/package

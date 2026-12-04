@@ -1,0 +1,3 @@
+# Profile-guided optimization with Chromium's published profile (the Windows
+# packaging already sets this).
+chrome_pgo_phase=2

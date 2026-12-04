@@ -1,0 +1,131 @@
+# chrome://flags entries for the usability patches: ucb_flag_entries.h and
+# ucb_flag_choices.h, included from about_flags.cc after ungoogled-chromium's.
+# The flag names and texts follow Thorium's (BSD-3-Clause, Alex313031).
+
+--- a/chrome/browser/about_flags.cc
++++ b/chrome/browser/about_flags.cc
+@@ -5396,11 +5396,13 @@
+ 
+ // When adding a new choice, add it to the end of the list.
+ #include "chrome/browser/ungoogled_flag_choices.h"
++#include "chrome/browser/ucb_flag_choices.h"
+ #include "chrome/browser/bromite_flag_choices.h"
+ #include "chrome/browser/ungoogled_platform_flag_choices.h"
+ #include "chrome/browser/existing_switch_flag_choices.h"
+ const FeatureEntry kFeatureEntries[] = {
+ #include "chrome/browser/ungoogled_flag_entries.h"
++#include "chrome/browser/ucb_flag_entries.h"
+ #include "chrome/browser/bromite_flag_entries.h"
+ #include "chrome/browser/ungoogled_platform_flag_entries.h"
+ #include "chrome/browser/existing_switch_flag_entries.h"
+--- /dev/null
++++ b/chrome/browser/ucb_flag_choices.h
+@@ -0,0 +1,51 @@
++// Copyright 2026 The ungoogled-chromium-bin Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++//
++// Choices for the flags in ucb_flag_entries.h. The flags and their texts come
++// from Thorium (BSD-3-Clause, Alex313031).
++
++#ifndef CHROME_BROWSER_UCB_FLAG_CHOICES_H_
++#define CHROME_BROWSER_UCB_FLAG_CHOICES_H_
++
++const FeatureEntry::Choice kUcbCustomTabWidthChoices[] = {
++    {flags_ui::kGenericExperimentChoiceDefault, "", ""},
++    {"60", "custom-tab-width", "60"},
++    {"120", "custom-tab-width", "120"},
++    {"180", "custom-tab-width", "180"},
++    {"240", "custom-tab-width", "240"},
++    {"300", "custom-tab-width", "300"},
++    {"400", "custom-tab-width", "400"},
++};
++
++const FeatureEntry::Choice kUcbEncryptedClientHelloChoices[] = {
++    {flags_ui::kGenericExperimentChoiceDefault, "", ""},
++    {"Enabled", "encrypted-client-hello", "enabled"},
++    {"Disabled", "encrypted-client-hello", "disabled"},
++};
++
++constexpr FeatureEntry::FeatureParam kUcbHoverActivateTab250ms[] = {
++    {"hover_delay_ms", "250"}};
++constexpr FeatureEntry::FeatureParam kUcbHoverActivateTab500ms[] = {
++    {"hover_delay_ms", "500"}};
++constexpr FeatureEntry::FeatureParam kUcbHoverActivateTab750ms[] = {
++    {"hover_delay_ms", "750"}};
++constexpr FeatureEntry::FeatureParam kUcbHoverActivateTab1000ms[] = {
++    {"hover_delay_ms", "1000"}};
++constexpr FeatureEntry::FeatureVariation kUcbHoverActivateTabVariations[] = {
++    {"250ms delay", kUcbHoverActivateTab250ms, nullptr},
++    {"500ms delay (default)", kUcbHoverActivateTab500ms, nullptr},
++    {"750ms delay", kUcbHoverActivateTab750ms, nullptr},
++    {"1000ms delay", kUcbHoverActivateTab1000ms, nullptr},
++};
++
++constexpr FeatureEntry::FeatureParam kUcbNewTabForeground[] = {
++    {"mode", "foreground"}};
++constexpr FeatureEntry::FeatureParam kUcbNewTabBackground[] = {
++    {"mode", "background"}};
++constexpr FeatureEntry::FeatureVariation kUcbNewTabVariations[] = {
++    {"Open in foreground tab (default)", kUcbNewTabForeground, nullptr},
++    {"Open in background tab", kUcbNewTabBackground, nullptr},
++};
++
++#endif  // CHROME_BROWSER_UCB_FLAG_CHOICES_H_
+--- /dev/null
++++ b/chrome/browser/ucb_flag_entries.h
+@@ -0,0 +1,54 @@
++// Copyright 2026 The ungoogled-chromium-bin Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++//
++// chrome://flags entries for the patches under patches/usability. An entry
++// whose patch is left out of the series must be removed here as well when it
++// names a feature (the switch-only entries are harmless without their patch).
++
++#ifndef CHROME_BROWSER_UCB_FLAG_ENTRIES_H_
++#define CHROME_BROWSER_UCB_FLAG_ENTRIES_H_
++#if BUILDFLAG(IS_LINUX)
++    {"auto-dark-mode",
++     "GTK Auto Dark Mode",
++     "Follows the system GTK theme's light or dark colours. ungoogled-chromium-bin flag, from Thorium.",
++     kOsLinux, SINGLE_VALUE_TYPE("auto-dark-mode")},
++#endif
++    {"custom-tab-width",
++     "Custom Tab Width",
++     "Sets the standard tab width in DIP; the default is 240. ungoogled-chromium-bin flag, from Thorium.",
++     kOsDesktop, MULTI_VALUE_TYPE(kUcbCustomTabWidthChoices)},
++    {"encrypted-client-hello",
++     "Encrypted ClientHello",
++     "Overrides whether TLS Encrypted ClientHello is allowed. Enabled still needs server support and usable HTTPS/SVCB DNS records. ungoogled-chromium-bin flag, from Thorium.",
++     kOsAll, MULTI_VALUE_TYPE(kUcbEncryptedClientHelloChoices)},
++    {"double-click-close-tab",
++     "Double Click to Close Tab",
++     "A double click on a tab closes it. ungoogled-chromium-bin flag, from Thorium.",
++     kOsDesktop, SINGLE_VALUE_TYPE("double-click-close-tab")},
++    {"right-click-to-close-tab",
++     "Right Click to Close Tab",
++     "A right click closes the tab. Hold Shift while right clicking for the tab context menu. ungoogled-chromium-bin flag, from Thorium.",
++     kOsDesktop, FEATURE_VALUE_TYPE(features::kRightClickToCloseTab)},
++    {"hover-activate-tab",
++     "Hover to Activate Tab",
++     "Activates a tab after the mouse has hovered over it for the selected delay. ungoogled-chromium-bin flag, from Thorium.",
++     kOsDesktop,
++     FEATURE_WITH_PARAMS_VALUE_TYPE(features::kHoverActivateTab,
++                                    kUcbHoverActivateTabVariations,
++                                    "HoverActivateTab")},
++    {"open-bookmarks-in-new-tab",
++     "Open Bookmarks in New Tab",
++     "A click on a single bookmark opens it in a new foreground or background tab. ungoogled-chromium-bin flag, from Thorium.",
++     kOsDesktop,
++     FEATURE_WITH_PARAMS_VALUE_TYPE(features::kOpenBookmarksInNewTab,
++                                    kUcbNewTabVariations,
++                                    "OpenBookmarksInNewTab")},
++    {"open-omnibox-url-in-new-tab",
++     "Open Omnibox URLs in New Tab",
++     "Navigations from the address bar open in a new foreground or background tab. ungoogled-chromium-bin flag, from Thorium.",
++     kOsDesktop,
++     FEATURE_WITH_PARAMS_VALUE_TYPE(features::kOpenOmniboxUrlInNewTab,
++                                    kUcbNewTabVariations,
++                                    "OpenOmniboxUrlInNewTab")},
++#endif  // CHROME_BROWSER_UCB_FLAG_ENTRIES_H_
