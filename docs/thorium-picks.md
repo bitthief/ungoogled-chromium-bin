@@ -31,6 +31,10 @@ arguments, a file under `args/`.
 | `ucb_x86_mtune` | `znver3` | the CPU the code is scheduled for (AMD Zen 3) |
 | `ucb_optimize_o3` | `true` | `-O3` instead of `-O2` where Chromium optimizes for speed |
 
+On Windows the instruction set is given as `/arch:AVX2` (clang-cl's Haswell
+target, which contains x86-64-v3): a `/clang:-march` would override the `/arch`
+of the few files Chromium compiles for AVX-512.
+
 The binary needs a CPU with x86-64-v3 (Intel Haswell or later, AMD Excavator or
 later). It runs on any such CPU; only the tuning is specific to Zen 3.
 

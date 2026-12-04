@@ -44,7 +44,7 @@
    configs = default_compiler_configs
 --- a/build/config/compiler/BUILD.gn
 +++ b/build/config/compiler/BUILD.gn
-@@ -2519,6 +2519,31 @@
+@@ -2519,6 +2519,40 @@
    }
  }
  
@@ -56,7 +56,16 @@
 +  if (is_clang && current_cpu == "x64" && (is_linux || is_win)) {
 +    if (ucb_x86_march != "") {
 +      if (is_win) {
-+        cflags += [ "/clang:-march=" + ucb_x86_march ]
++        # clang-cl puts every /clang: argument after all the others, so a
++        # /clang:-march here would override a target's own /arch (skcms'
++        # AVX-512 file). /arch is positional and a later one wins.
++        if (ucb_x86_march == "x86-64-v3") {
++          cflags += [ "/arch:AVX2" ]
++        } else if (ucb_x86_march == "x86-64-v4") {
++          cflags += [ "/arch:AVX512" ]
++        } else {
++          cflags += [ "/clang:-march=" + ucb_x86_march ]
++        }
 +      } else {
 +        cflags += [ "-march=" + ucb_x86_march ]
 +      }
@@ -76,7 +85,7 @@
  # Optimization -----------------------------------------------------------------
  #
  # The BUILDCONFIG file sets the "default_optimization" config on targets by
-@@ -2669,11 +2694,14 @@
+@@ -2669,11 +2703,14 @@
  config("optimize") {
    if (is_win) {
      # clang-cl's /O2 corresponds to clang's -O3, and really want -O2 for
@@ -96,7 +105,7 @@
  
      # The `-O3` for clang turns on extra optimizations compared to the standard
      # `-O2`. But for rust, `-Copt-level=3` is the default and is thus reliable
-@@ -2703,6 +2731,9 @@
+@@ -2703,6 +2740,9 @@
      # Similar to clang, we optimize with `-Copt-level=s` to keep loop
      # vectorization while otherwise optimizing for size.
      rustflags = [ "-Copt-level=s" ]
@@ -106,7 +115,7 @@
    } else {
      cflags = [ "-O2" ] + common_optimize_on_cflags
  
-@@ -2755,9 +2786,15 @@
+@@ -2755,9 +2795,15 @@
    if (is_win) {
      # Favor speed over size, /O2 must be before the common flags.
      # /O2 implies /Ot, /Oi, and /GF.
