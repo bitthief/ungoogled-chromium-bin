@@ -58,10 +58,30 @@ ANGLE device-id request naming a blocked adapter does not select it.
 | WebNN | the ONNX Runtime GPU and NPU pick | - |
 | WebXR | the Direct3D 11.1 adapter search and the texture helper | - |
 | Ozone/Wayland | - | the DRM render-node probe |
+| OpenGL on Mesa's d3d12 driver | - | Mesa's DXCore adapter choice (WSL, Hyper-V GPU-PV), see below |
 
 DirectComposition, the shared-image factory and the Direct3D 11/12 video
 decoders have no enumeration of their own: they take the device ANGLE created,
 so they follow ANGLE's choice.
+
+## Linux on Mesa's d3d12 driver
+
+In WSL and in a Hyper-V guest with GPU-PV (`/dev/dxg`, `libdxcore.so`), OpenGL
+runs on Mesa's d3d12 driver and Mesa chooses the adapter inside the driver, from
+the DXCore adapter list: the one whose description contains
+`MESA_D3D12_DEFAULT_ADAPTER_NAME`, else the first integrated adapter, else the
+first. The browser has nothing to skip there, so the GPU process reads the same
+DXCore list before Mesa is loaded and works out Mesa's choice:
+
+- the choice is not on the list: nothing changes;
+- the choice is on the list and another adapter is not: the GPU process sets
+  `MESA_D3D12_DEFAULT_ADAPTER_NAME` to that adapter's description;
+- every adapter is on the list: it sets `GALLIUM_DRIVER=llvmpipe` and
+  `LIBGL_ALWAYS_SOFTWARE=1`, and OpenGL renders in software.
+
+One warning names the skipped adapter. The ids are DXCore's, the host GPU's PCI
+ids (`10de:249c`), not those of the `1414:008e` device `lspci` shows in the
+guest. Without `libdxcore.so` this does nothing.
 
 ## Not covered
 
@@ -77,7 +97,8 @@ so they follow ANGLE's choice.
   backend on a native X11 or Wayland display, and for the GBM device the X
   server hands out through DRI3, the driver or the display server chooses the
   GPU; there is no enumeration in the browser to filter. Use the driver's own
-  controls there (for Mesa, `DRI_PRIME` and `MESA_VK_DEVICE_SELECT`).
+  controls there (for Mesa, `DRI_PRIME` and `MESA_VK_DEVICE_SELECT`). The one
+  exception is Mesa's d3d12 driver, above.
 - **V4L2 video devices** have no PCI identity to match.
 - **Explicit device paths** (`--render-node-override`,
   `--hardware-video-device-path`) are taken as given.
@@ -90,7 +111,10 @@ adapter from the operating system or from other processes.
 
 ## Status
 
-The parse-and-match code has a standalone test (`src/`). The four ANGLE files
+The parse-and-match code has a standalone test (`src/`), and so has the Mesa
+d3d12 choice, which also lists a machine's DXCore adapters
+(`gpu_adapter_mesa_d3d12_test.cc`). Patch `0005` has not been compiled as part
+of Chromium yet. The four ANGLE files
 that build on Linux pass a compiler syntax check against the Chromium tree.
 Everything else is first compiled by the build workflows; behaviour on real
 hardware has to be confirmed per machine with `chrome://gpu` and the log.
@@ -103,4 +127,6 @@ hardware has to be confirmed per machine with `chrome://gpu` and the log.
   copies.
 - `patches/gpu-adapter-blocklist/0001`: core (Chromium `gpu/`, `content/`).
 - `0002`: ANGLE. `0003`: Dawn. `0004`: media, WebNN, WebXR, Ozone/Wayland.
+- `0005`: Mesa's d3d12 adapter choice on Linux; `src/gpu_adapter_mesa_d3d12.h`
+  is its header, copied into Chromium `gpu/config` (change `src/` first).
   The parts after `0001` can be dropped from `patches/series` on their own.
