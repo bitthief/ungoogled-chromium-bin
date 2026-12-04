@@ -1,0 +1,106 @@
+# `--gpu-adapter-blocklist`
+
+A start parameter that names GPU adapters the browser must not create a device
+on. It is the opposite of `--ignore-gpu-blocklist`: nothing is detected, the
+list is yours.
+
+```
+chrome --gpu-adapter-blocklist=1002:1638
+chrome --gpu-adapter-blocklist=1002:1638,10de:*
+```
+
+## Syntax
+
+`entry[,entry...]`, where an entry is `vendor[:device]`:
+
+- `vendor` and `device` are PCI ids in hexadecimal, one to four digits, with an
+  optional `0x` prefix;
+- `device` may be `*`; leaving it out means the same (every device of that
+  vendor);
+- entries may also be separated by `;` or whitespace.
+
+An entry that does not parse is ignored with a warning; it never widens the
+list. Vendor `0` is never matched.
+
+The ids are the ones `chrome://gpu` shows (`VENDOR= 0x1002, DEVICE=0x1638`),
+`lspci -nn` on Linux, or the hardware ids in Device Manager on Windows
+(`PCI\VEN_1002&DEV_1638`).
+
+## What it does
+
+Wherever the browser enumerates adapters to pick one or to create a device, an
+adapter on the list is skipped and one warning is logged
+(`--enable-logging=stderr` shows them). The adapter is not recorded in the GPU
+info, so it is not the primary GPU, not a secondary GPU, and not offered as the
+high-performance or low-power choice.
+
+The list is given once, to the browser. It reaches the GPU process on its
+command line and every child process, ANGLE and Dawn through the environment
+variable `CHROMIUM_GPU_ADAPTER_BLOCKLIST`. Setting that variable yourself works
+too and is equivalent.
+
+If every adapter is on the list, no hardware adapter is chosen. The browser then
+falls back the way it does when GPU initialisation fails (software rendering,
+unless that is disabled by other switches).
+
+The list wins over a request for a specific adapter: `--use-adapter-luid` or an
+ANGLE device-id request naming a blocked adapter does not select it.
+
+## Covered
+
+| Area | Windows | Linux |
+|---|---|---|
+| GPU info collection | DXGI adapter list, the Direct3D 11 feature probe, the Direct3D 12 version probe, NPUs (DXCore) | the PCI scan, and the Vulkan scan used when it finds nothing |
+| ANGLE | Direct3D 11 adapter choice (default, by LUID, by device id) | Vulkan physical device choice; EGL device choice when ANGLE picks an EGL device itself |
+| Chromium's own Vulkan | physical device list | physical device list |
+| Dawn (WebGPU, Graphite) | Direct3D 11 and 12 adapter discovery, including the by-LUID path; Vulkan | Vulkan |
+| Video | Media Foundation device manager, hardware encoder enumeration, the encoder's adapter lookup | VA-API device choice |
+| WebNN | the ONNX Runtime GPU and NPU pick | - |
+| WebXR | the Direct3D 11.1 adapter search and the texture helper | - |
+| Ozone/Wayland | - | the DRM render-node probe |
+
+DirectComposition, the shared-image factory and the Direct3D 11/12 video
+decoders have no enumeration of their own: they take the device ANGLE created,
+so they follow ANGLE's choice.
+
+## Not covered
+
+- **Output lookups on Windows.** Finding the monitor a window is on (vsync, HDR
+  metadata, overlay information, Media Foundation's display queries) walks every
+  adapter's outputs without creating a device. These are left alone on purpose:
+  when the blocked adapter owns the only display output, skipping it there would
+  break them.
+- **Screen capture** (WebRTC desktop capture on Windows, the PipeWire/EGL path
+  on Linux) needs a device on the adapter that owns the captured output and is
+  not filtered.
+- **Linux, when the windowing system picks the GPU.** With ANGLE's OpenGL
+  backend on a native X11 or Wayland display, and for the GBM device the X
+  server hands out through DRI3, the driver or the display server chooses the
+  GPU; there is no enumeration in the browser to filter. Use the driver's own
+  controls there (for Mesa, `DRI_PRIME` and `MESA_VK_DEVICE_SELECT`).
+- **V4L2 video devices** have no PCI identity to match.
+- **Explicit device paths** (`--render-node-override`,
+  `--hardware-video-device-path`) are taken as given.
+- **The legacy Media Foundation encoder enumeration** used when `MFTEnum2` is
+  not available.
+- Other operating systems, the remoting host and ChromeOS-only code.
+
+The switch keeps the browser from using an adapter. It does not hide the
+adapter from the operating system or from other processes.
+
+## Status
+
+The parse-and-match code has a standalone test (`src/`). The four ANGLE files
+that build on Linux pass a compiler syntax check against the Chromium tree.
+Everything else is first compiled by the build workflows; behaviour on real
+hardware has to be confirmed per machine with `chrome://gpu` and the log.
+
+## Layout
+
+- `src/gpu_adapter_blocklist.h`: the self-contained header. The patches add
+  three identical copies (Chromium `gpu/config`, ANGLE `common`, Dawn `common`),
+  because the three trees share no base library. Change `src/` first, then the
+  copies.
+- `patches/gpu-adapter-blocklist/0001`: core (Chromium `gpu/`, `content/`).
+- `0002`: ANGLE. `0003`: Dawn. `0004`: media, WebNN, WebXR, Ozone/Wayland.
+  The parts after `0001` can be dropped from `patches/series` on their own.

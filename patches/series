@@ -1,0 +1,6 @@
+# Patches applied after upstream's own series, in this order. One path per line,
+# relative to this folder; '#' starts a comment.
+gpu-adapter-blocklist/0001-gpu-adapter-blocklist-core.patch
+gpu-adapter-blocklist/0002-gpu-adapter-blocklist-angle.patch
+gpu-adapter-blocklist/0003-gpu-adapter-blocklist-dawn.patch
+gpu-adapter-blocklist/0004-gpu-adapter-blocklist-media-webnn-xr-ozone.patch

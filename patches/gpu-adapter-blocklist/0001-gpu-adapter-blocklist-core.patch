@@ -1,0 +1,451 @@
+# Add --gpu-adapter-blocklist=<vendor>:<device>[,...]: GPU adapters (PCI ids, hex,
+# the device may be '*') the browser must not create a device on.
+#
+# Core: the switch, its hand-over to the GPU process and to ANGLE and Dawn through
+# the CHROMIUM_GPU_ADAPTER_BLOCKLIST environment variable, the Windows GPU info
+# collection (DXGI, the Direct3D 11/12 probes, NPUs) and Chromium's own Vulkan
+# device list. The first adapter that is not blocked becomes the primary GPU.
+
+--- /dev/null
++++ b/gpu/config/gpu_adapter_blocklist.h
+@@ -0,0 +1,176 @@
++// Copyright 2026 The ungoogled-chromium-bin Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++//
++// --gpu-adapter-blocklist: a list of PCI vendor:device ids of GPU adapters the
++// browser must not create a device on.
++//
++// This header is self-contained standard C++ on purpose: the same file is
++// copied into Chromium (gpu/config), ANGLE and Dawn by the patch set, because
++// the three trees share no base library. Keep the copies identical.
++//
++// Syntax (switch value and environment variable):
++//   entry[,entry...]      entries may also be separated by ';' or whitespace
++//   entry  = vendor[:device]
++//   vendor = 1-4 hex digits, an optional 0x prefix
++//   device = 1-4 hex digits, an optional 0x prefix, or '*'; omitted means '*'
++// Examples: "1002:1638"  "10de:*"  "0x1002:0x1638,8086"
++// An entry that does not parse is ignored (and reported by Parse()); it never
++// widens the list.
++
++#ifndef GPU_CONFIG_GPU_ADAPTER_BLOCKLIST_H_
++#define GPU_CONFIG_GPU_ADAPTER_BLOCKLIST_H_
++
++#include <stdint.h>
++#include <stdlib.h>
++
++#include <string>
++#include <vector>
++
++#if defined(_WIN32)
++// Declared here instead of including <windows.h>: this header is included from
++// files that must not pull it in. The declaration matches processenv.h.
++extern "C" __declspec(dllimport) unsigned long __stdcall
++GetEnvironmentVariableA(const char* name, char* buffer, unsigned long size);
++#endif
++
++namespace gpu_adapter_blocklist {
++
++// The environment variable the GPU process (and the browser process) export
++// from the command-line switch, read by ANGLE and Dawn.
++inline constexpr char kEnvVar[] = "CHROMIUM_GPU_ADAPTER_BLOCKLIST";
++
++struct Entry {
++  uint32_t vendor_id = 0;
++  uint32_t device_id = 0;
++  bool any_device = false;
++};
++
++namespace internal {
++
++inline bool IsSeparator(char c) {
++  return c == ',' || c == ';' || c == ' ' || c == '\t' || c == '\n' ||
++         c == '\r';
++}
++
++// Parses 1-4 hex digits with an optional 0x/0X prefix.
++inline bool ParseHex16(const std::string& text, uint32_t* out) {
++  size_t pos = 0;
++  if (text.size() >= 2 && text[0] == '0' && (text[1] == 'x' || text[1] == 'X'))
++    pos = 2;
++  const size_t digits = text.size() - pos;
++  if (digits < 1 || digits > 4)
++    return false;
++  uint32_t value = 0;
++  for (; pos < text.size(); ++pos) {
++    const char c = text[pos];
++    uint32_t nibble;
++    if (c >= '0' && c <= '9')
++      nibble = static_cast<uint32_t>(c - '0');
++    else if (c >= 'a' && c <= 'f')
++      nibble = static_cast<uint32_t>(c - 'a') + 10;
++    else if (c >= 'A' && c <= 'F')
++      nibble = static_cast<uint32_t>(c - 'A') + 10;
++    else
++      return false;
++    value = (value << 4) | nibble;
++  }
++  *out = value;
++  return true;
++}
++
++inline bool ParseEntry(const std::string& token, Entry* out) {
++  const size_t colon = token.find(':');
++  Entry entry;
++  if (colon == std::string::npos) {
++    entry.any_device = true;
++    if (!ParseHex16(token, &entry.vendor_id))
++      return false;
++  } else {
++    if (token.find(':', colon + 1) != std::string::npos)
++      return false;
++    if (!ParseHex16(token.substr(0, colon), &entry.vendor_id))
++      return false;
++    const std::string device = token.substr(colon + 1);
++    if (device == "*") {
++      entry.any_device = true;
++    } else if (!ParseHex16(device, &entry.device_id)) {
++      return false;
++    }
++  }
++  // Vendor 0 is what an unknown adapter reports; never match it.
++  if (entry.vendor_id == 0)
++    return false;
++  *out = entry;
++  return true;
++}
++
++}  // namespace internal
++
++// Parses |value|. Entries that do not parse are appended to |rejected| (when
++// not null) and otherwise ignored.
++inline std::vector<Entry> Parse(const std::string& value,
++                                std::vector<std::string>* rejected = nullptr) {
++  std::vector<Entry> entries;
++  size_t pos = 0;
++  while (pos < value.size()) {
++    while (pos < value.size() && internal::IsSeparator(value[pos]))
++      ++pos;
++    size_t end = pos;
++    while (end < value.size() && !internal::IsSeparator(value[end]))
++      ++end;
++    if (end > pos) {
++      const std::string token = value.substr(pos, end - pos);
++      Entry entry;
++      if (internal::ParseEntry(token, &entry))
++        entries.push_back(entry);
++      else if (rejected)
++        rejected->push_back(token);
++    }
++    pos = end;
++  }
++  return entries;
++}
++
++inline bool Matches(const std::vector<Entry>& entries,
++                    uint32_t vendor_id,
++                    uint32_t device_id) {
++  for (const Entry& entry : entries) {
++    if (entry.vendor_id == vendor_id &&
++        (entry.any_device || entry.device_id == device_id)) {
++      return true;
++    }
++  }
++  return false;
++}
++
++// The process-wide list, read once from the environment variable. Thread-safe
++// (a function-local static); the variable must be set before the first call.
++inline const std::vector<Entry>& FromEnvironment() {
++  static const std::vector<Entry> entries = [] {
++#if defined(_WIN32)
++    // The process environment block, not the C runtime's copy: each DLL with
++    // a static runtime has its own getenv() snapshot.
++    char buffer[1024];
++    const unsigned long length =
++        GetEnvironmentVariableA(kEnvVar, buffer, sizeof(buffer));
++    if (length == 0 || length >= sizeof(buffer))
++      return std::vector<Entry>();
++    return Parse(std::string(buffer, length));
++#else
++    const char* value = getenv(kEnvVar);
++    return value ? Parse(value) : std::vector<Entry>();
++#endif
++  }();
++  return entries;
++}
++
++// True when the adapter with these PCI ids is on the process-wide list.
++inline bool IsBlocked(uint32_t vendor_id, uint32_t device_id) {
++  const std::vector<Entry>& entries = FromEnvironment();
++  return !entries.empty() && Matches(entries, vendor_id, device_id);
++}
++
++}  // namespace gpu_adapter_blocklist
++
++#endif  // GPU_CONFIG_GPU_ADAPTER_BLOCKLIST_H_
+--- /dev/null
++++ b/gpu/config/gpu_adapter_filter.h
+@@ -0,0 +1,74 @@
++// Copyright 2026 The ungoogled-chromium-bin Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef GPU_CONFIG_GPU_ADAPTER_FILTER_H_
++#define GPU_CONFIG_GPU_ADAPTER_FILTER_H_
++
++#include <stdint.h>
++
++#include <string>
++#include <vector>
++
++#include "base/command_line.h"
++#include "base/environment.h"
++#include "base/logging.h"
++#include "gpu/config/gpu_adapter_blocklist.h"
++
++// --gpu-adapter-blocklist=<vendor>:<device>[,...] (hex PCI ids, the device may
++// be '*'): GPU adapters the browser must not create a device on. Every place
++// that enumerates adapters skips a match with one warning. It is the opposite
++// of --ignore-gpu-blocklist: nothing is detected, the list is the operator's.
++//
++// Header-only on purpose, so that media/, services/ and ui/ can use it without
++// a new dependency edge. The list itself travels in an environment variable
++// (see gpu_adapter_blocklist.h), which child processes inherit and which ANGLE
++// and Dawn read with their own copy of that header.
++
++namespace gpu {
++
++inline constexpr char kGpuAdapterBlocklistSwitch[] = "gpu-adapter-blocklist";
++
++// Copies the switch of this process, if given, into the environment variable.
++// Runs once; later calls do nothing. Call it before anything in this process
++// (or a child it launches) reads the list.
++inline void EnsureGpuAdapterBlocklistEnvironment() {
++  static const bool done = [] {
++    if (!base::CommandLine::InitializedForCurrentProcess())
++      return true;
++    const base::CommandLine* command_line =
++        base::CommandLine::ForCurrentProcess();
++    if (!command_line->HasSwitch(kGpuAdapterBlocklistSwitch))
++      return true;
++    const std::string value =
++        command_line->GetSwitchValueASCII(kGpuAdapterBlocklistSwitch);
++    std::vector<std::string> rejected;
++    gpu_adapter_blocklist::Parse(value, &rejected);
++    for (const std::string& token : rejected) {
++      LOG(WARNING) << "--" << kGpuAdapterBlocklistSwitch
++                   << ": ignoring the entry \"" << token
++                   << "\" (expected vendor:device in hex, the device may be *)";
++    }
++    base::Environment::Create()->SetVar(gpu_adapter_blocklist::kEnvVar, value);
++    return true;
++  }();
++  (void)done;
++}
++
++// True when the adapter is on the list; logs the one warning. |where| names
++// the caller for the log.
++inline bool IsGpuAdapterBlocked(uint32_t vendor_id,
++                                uint32_t device_id,
++                                const char* where) {
++  EnsureGpuAdapterBlocklistEnvironment();
++  if (!gpu_adapter_blocklist::IsBlocked(vendor_id, device_id))
++    return false;
++  LOG(WARNING) << "--" << kGpuAdapterBlocklistSwitch << ": " << where
++               << " skips the adapter " << std::hex << vendor_id << ":"
++               << device_id;
++  return true;
++}
++
++}  // namespace gpu
++
++#endif  // GPU_CONFIG_GPU_ADAPTER_FILTER_H_
+--- a/gpu/config/gpu_info_collector_win.cc
++++ b/gpu/config/gpu_info_collector_win.cc
+@@ -31,6 +31,7 @@
+ #include "base/trace_event/trace_event.h"
+ #include "base/win/scoped_com_initializer.h"
+ #include "build/branding_buildflags.h"
++#include "gpu/config/gpu_adapter_filter.h"
+ #include "gpu/config/gpu_util.h"
+ #include "third_party/microsoft_dxheaders/src/include/directx/d3d12.h"
+ #include "third_party/microsoft_dxheaders/src/include/directx/dxcore.h"
+@@ -309,6 +310,10 @@
+         device.vendor_id = hardware_id.vendorID;
+         device.device_id = hardware_id.deviceID;
+       }
++      if (IsGpuAdapterBlocked(device.vendor_id, device.device_id,
++                              "the NPU collection")) {
++        continue;
++      }
+       uint64_t raw_driver_version;
+       if (SUCCEEDED(dxcore_adapter->GetProperty(
+               DXCoreAdapterProperty::DriverVersion, &raw_driver_version))) {
+@@ -341,10 +346,17 @@
+     return false;
+ 
+   UINT i;
++  // The first adapter that is not on --gpu-adapter-blocklist becomes the
++  // primary GPU; a blocked one is not recorded at all.
++  bool found_primary = false;
+   Microsoft::WRL::ComPtr<IDXGIAdapter> dxgi_adapter;
+   for (i = 0; SUCCEEDED(dxgi_factory->EnumAdapters(i, &dxgi_adapter)); i++) {
+     DXGI_ADAPTER_DESC desc;
+     CHECK_EQ(S_OK, dxgi_adapter->GetDesc(&desc));
++    if (IsGpuAdapterBlocked(desc.VendorId, desc.DeviceId,
++                            "the GPU info collection")) {
++      continue;
++    }
+ 
+     GPUInfo::GPUDevice device;
+     device.vendor_id = desc.VendorId;
+@@ -369,7 +381,8 @@
+       DLOG(ERROR) << "Unable to retrieve the umd version of adapter: "
+                   << device.device_string << " HR: " << std::hex << hr;
+     }
+-    if (i == 0) {
++    if (!found_primary) {
++      found_primary = true;
+       gpu_info->gpu = device;
+     } else {
+       gpu_info->secondary_gpus.push_back(device);
+@@ -385,8 +398,10 @@
+       CHECK_EQ(S_OK, dxgi_adapter->GetDesc(&desc));
+       GPUInfo::GPUDevice* device = gpu_info->FindGpuByLuid(
+           desc.AdapterLuid.LowPart, desc.AdapterLuid.HighPart);
+-      DCHECK(device);
+-      device->gpu_preference = gl::GpuPreference::kHighPerformance;
++      // Null when the adapter is on --gpu-adapter-blocklist.
++      if (device) {
++        device->gpu_preference = gl::GpuPreference::kHighPerformance;
++      }
+     }
+     if (SUCCEEDED(dxgi_factory6->EnumAdapterByGpuPreference(
+             0, DXGI_GPU_PREFERENCE_MINIMUM_POWER,
+@@ -395,12 +410,14 @@
+       CHECK_EQ(S_OK, dxgi_adapter->GetDesc(&desc));
+       GPUInfo::GPUDevice* device = gpu_info->FindGpuByLuid(
+           desc.AdapterLuid.LowPart, desc.AdapterLuid.HighPart);
+-      DCHECK(device);
+-      device->gpu_preference = gl::GpuPreference::kLowPower;
++      // Null when the adapter is on --gpu-adapter-blocklist.
++      if (device) {
++        device->gpu_preference = gl::GpuPreference::kLowPower;
++      }
+     }
+   }
+ 
+-  return i > 0;
++  return found_primary;
+ }
+ 
+ // CanCreateD3D12Device returns true/false depending on whether D3D12 device
+@@ -472,10 +489,20 @@
+       return;
+     }
+ 
++    // The default adapter is the first one that is not on
++    // --gpu-adapter-blocklist.
+     Microsoft::WRL::ComPtr<IDXGIAdapter> dxgi_adapter;
+-    hr = dxgi_factory->EnumAdapters(0, &dxgi_adapter);
+-    if (FAILED(hr)) {
+-      return;
++    for (UINT adapter_index = 0;; ++adapter_index) {
++      hr = dxgi_factory->EnumAdapters(adapter_index, &dxgi_adapter);
++      if (FAILED(hr)) {
++        return;
++      }
++      DXGI_ADAPTER_DESC adapter_desc;
++      if (FAILED(dxgi_adapter->GetDesc(&adapter_desc)) ||
++          !IsGpuAdapterBlocked(adapter_desc.VendorId, adapter_desc.DeviceId,
++                               "the Direct3D 12 version probe")) {
++        break;
++      }
+     }
+ 
+     if (!CanCreateD3D12Device(dxgi_adapter.Get())) {
+@@ -606,6 +633,10 @@
+       // Bypass Microsoft software renderer.
+       continue;
+     }
++    if (IsGpuAdapterBlocked(desc.VendorId, desc.DeviceId,
++                            "the Direct3D 11 feature probe")) {
++      continue;
++    }
+     Microsoft::WRL::ComPtr<ID3D11Device> d3d11_device;
+     D3D_FEATURE_LEVEL returned_feature_level = D3D_FEATURE_LEVEL_1_0_CORE;
+     if (FAILED(D3D11CreateDevice(dxgi_adapter.Get(), D3D_DRIVER_TYPE_UNKNOWN,
+--- a/gpu/vulkan/vulkan_instance.cc
++++ b/gpu/vulkan/vulkan_instance.cc
+@@ -14,6 +14,7 @@
+ #include "base/numerics/safe_conversions.h"
+ #include "base/synchronization/lock.h"
+ #include "build/build_config.h"
++#include "gpu/config/gpu_adapter_filter.h"
+ #include "gpu/vulkan/vulkan_crash_keys.h"
+ #include "gpu/vulkan/vulkan_device_queue.h"
+ #include "gpu/vulkan/vulkan_function_pointers.h"
+@@ -429,6 +430,11 @@
+     info.device = device;
+ 
+     vkGetPhysicalDeviceProperties(device, &info.properties);
++    if (IsGpuAdapterBlocked(info.properties.vendorID, info.properties.deviceID,
++                            "Vulkan")) {
++      vulkan_info_.physical_devices.pop_back();
++      continue;
++    }
+ 
+     uint32_t count = 0;
+     VkResult result = vkEnumerateDeviceExtensionProperties(
+--- a/content/browser/gpu/gpu_process_host.cc
++++ b/content/browser/gpu/gpu_process_host.cc
+@@ -70,6 +70,7 @@
+ #include "content/public/common/result_codes.h"
+ #include "content/public/common/zygote/zygote_buildflags.h"
+ #include "gpu/command_buffer/service/gpu_switches.h"
++#include "gpu/config/gpu_adapter_filter.h"
+ #include "gpu/config/gpu_driver_bug_list.h"
+ #include "gpu/config/gpu_driver_bug_workaround_type.h"
+ #include "gpu/config/gpu_finch_features.h"
+@@ -257,6 +258,7 @@
+ 
+ // Command-line switches to propagate to the GPU process.
+ static const char* const kSwitchNames[] = {
++    gpu::kGpuAdapterBlocklistSwitch,
+     sandbox::policy::switches::kDisableSeccompFilterSandbox,
+     sandbox::policy::switches::kGpuSandboxAllowSysVShm,
+     sandbox::policy::switches::kGpuSandboxFailuresFatal,
+@@ -1307,6 +1309,10 @@
+ }
+ 
+ bool GpuProcessHost::LaunchGpuProcess() {
++  // The GPU process (and every child launched after this point) inherits the
++  // --gpu-adapter-blocklist list through the environment.
++  gpu::EnsureGpuAdapterBlocklistEnvironment();
++
+   const base::CommandLine& browser_command_line =
+       *base::CommandLine::ForCurrentProcess();
+ 
+--- a/content/gpu/gpu_main.cc
++++ b/content/gpu/gpu_main.cc
+@@ -57,6 +57,7 @@
+ #include "content/public/common/zygote/zygote_buildflags.h"
+ #include "content/public/gpu/content_gpu_client.h"
+ #include "gpu/command_buffer/service/gpu_switches.h"
++#include "gpu/config/gpu_adapter_filter.h"
+ #include "gpu/config/gpu_driver_bug_list.h"
+ #include "gpu/config/gpu_driver_bug_workarounds.h"
+ #include "gpu/config/gpu_finch_features.h"
+@@ -264,6 +265,10 @@
+ 
+   const base::CommandLine& command_line = *parameters.command_line;
+ 
++  // Before anything loads ANGLE or Dawn, which read the list from the
++  // environment.
++  gpu::EnsureGpuAdapterBlocklistEnvironment();
++
+   gpu::GpuPreferences gpu_preferences;
+   if (command_line.HasSwitch(switches::kGpuPreferences)) {
+     std::string value =
