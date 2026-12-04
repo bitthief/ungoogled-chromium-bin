@@ -13,7 +13,8 @@ optimization/cpu-target-and-o3.patch
 codecs/ffmpeg-hevc-ac3-eac3-decoders.patch
 codecs/media-hevc-mpeg2-ac3-eac3.patch
 
-# Usability: flags and defaults. Keep flag-entries.patch last.
+# Usability: flags and defaults. flag-entries.patch comes after the patches whose
+# flags it registers; a later patch adds its own entry.
 usability/auto-dark-mode.patch
 usability/encrypted-client-hello.patch
 usability/custom-tab-width.patch
@@ -28,3 +29,8 @@ usability/right-click-close-tab.patch
 usability/hover-activate-tab.patch
 usability/open-bookmarks-in-new-tab.patch
 usability/flag-entries.patch
+usability/multi-column-bookmarks.patch
+
+# Privacy: DNS over HTTPS. From Cromite through Thorium, GPL-3.0.
+privacy/keep-doh-on-managed-devices.patch
+privacy/reduce-doh-request-headers.patch

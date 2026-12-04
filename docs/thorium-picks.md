@@ -79,6 +79,7 @@ Flags, all off by default, in `chrome://flags` (search for "ungoogled-chromium-b
 | `hover-activate-tab` | feature `HoverActivateTab` | hovering activates a tab after a delay |
 | `open-bookmarks-in-new-tab` | feature `OpenBookmarksInNewTab` | a bookmark click opens a new tab |
 | `open-omnibox-url-in-new-tab` | feature `OpenOmniboxUrlInNewTab` | address-bar navigations open a new tab |
+| `multi-column-bookmarks` | feature `MultiColumnBookmarks` | long bookmark folder menus in columns |
 
 Changed defaults:
 
@@ -90,7 +91,19 @@ Changed defaults:
 | `disable-ai-entrypoints` | the Glic toolbar pin, the AI-mode button in the address bar and one Lens feature off |
 | `disable-feature-promos` | no in-product promotion bubbles |
 
-`flag-entries.patch` registers the flags and must stay last in the group.
+`flag-entries.patch` registers the flags and comes after the patches it names;
+`multi-column-bookmarks.patch` follows it and adds its own entry.
+
+### `privacy`
+
+Both come from [Cromite](https://github.com/uazo/cromite) through Thorium and
+are GPL-3.0 (`licenses/Cromite-LICENSE`); a binary built with this group is a
+combined work under that licence.
+
+| Patch | What it does |
+|---|---|
+| `keep-doh-on-managed-devices` | DNS over HTTPS is not switched off because the device has policies or parental controls; a policy can still turn it off |
+| `reduce-doh-request-headers` | DoH requests carry no Accept-Language, User-Agent or Referer and advertise no brotli or zstd |
 
 ## Already in ungoogled-chromium
 
@@ -109,16 +122,18 @@ sandbox.
   shelf, the restore-tab button, the classic omnibox).
 - **Weaker security defaults**: allowing insecure downloads, hiding the warning
   for unsafe command-line flags.
-- **Patches derived from Cromite** (GPL-3.0), which do not fit this repository's
-  licence: DoH on managed devices, reduced DoH request headers, extensions in
-  Incognito by default, Android extension support.
+- **Android-only patches** (extension support, extensions in Incognito): they
+  belong to an Android build, which this repository does not have yet.
+- **A bundled Widevine module**: Thorium ships Google's decryption module inside
+  its packages. Widevine stays enabled here as upstream has it, and the module is
+  installed on the machine, not published with the build.
 - **Preinstalled uBlock Origin**: an extension is better installed by policy.
 - Widevine changes (ungoogled-chromium's handling is kept), FTP support, the
   Windows GDI font rendering, the installer changes, ChromeOS and Raspberry Pi
   parts.
 
 Candidates for a later round, each needing work to fit without the Thorium
-interface patches: multi-column bookmarks, the download shelf, Global Privacy
+interface patches: the download shelf, Global Privacy
 Control, the reader-mode button, the context-menu search engines.
 
 ## Status
