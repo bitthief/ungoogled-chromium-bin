@@ -1,7 +1,8 @@
 # Feature RightClickToCloseTab: a right click closes the tab, Shift+right click
 # keeps the context menu.
 #
-# From Thorium at e37a4747 (158.0.8127.106): add-flag-for-right-click-close-tab.patch; BSD-3-Clause, Alex313031.
+# From Thorium at e37a4747 (158.0.8127.106): add-flag-for-right-click-close-tab.patch; as distributed by Thorium
+# under BSD-3-Clause.
 
 --- a/chrome/browser/ui/ui_features.cc
 +++ b/chrome/browser/ui/ui_features.cc

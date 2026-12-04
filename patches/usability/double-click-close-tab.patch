@@ -1,6 +1,7 @@
 # --double-click-close-tab: a double click on a tab closes it.
 #
-# From Thorium at e37a4747 (158.0.8127.106): add-flag-for-double-click-close-tab.patch; BSD-3-Clause, Alex313031.
+# From Thorium at e37a4747 (158.0.8127.106): add-flag-for-double-click-close-tab.patch; as distributed by Thorium
+# under BSD-3-Clause.
 
 --- a/chrome/browser/ui/views/tabs/common/tab_view.cc
 +++ b/chrome/browser/ui/views/tabs/common/tab_view.cc

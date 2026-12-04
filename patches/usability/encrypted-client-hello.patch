@@ -1,6 +1,7 @@
 # --encrypted-client-hello=enabled|disabled overrides the TLS Encrypted ClientHello setting.
 #
-# From Thorium at e37a4747 (158.0.8127.106): add-flag-for-encrypted-client-hello.patch; BSD-3-Clause, Alex313031.
+# From Thorium at e37a4747 (158.0.8127.106): add-flag-for-encrypted-client-hello.patch; as distributed by Thorium
+# under BSD-3-Clause.
 
 --- a/chrome/browser/ssl/ssl_config_service_manager.cc
 +++ b/chrome/browser/ssl/ssl_config_service_manager.cc

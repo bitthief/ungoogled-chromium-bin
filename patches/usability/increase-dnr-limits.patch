@@ -1,6 +1,7 @@
 # Extensions: higher declarativeNetRequest rule limits for content blockers.
 #
-# From Thorium at e37a4747 (158.0.8127.106): increase-dnr-limits.patch; BSD-3-Clause, Alex313031.
+# From Thorium at e37a4747 (158.0.8127.106): increase-dnr-limits.patch; as distributed by Thorium
+# under BSD-3-Clause.
 
 --- a/extensions/common/api/declarative_net_request.webidl
 +++ b/extensions/common/api/declarative_net_request.webidl
