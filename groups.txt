@@ -2,3 +2,8 @@
 # entries in patches/series, or the name of an args/<group>.gn file. A build
 # started by hand can name its groups instead.
 gpu-adapter-blocklist
+optimization
+pgo
+codecs
+usability
+privacy
