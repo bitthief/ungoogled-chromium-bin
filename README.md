@@ -43,6 +43,12 @@ Start a build from the Actions tab (optionally naming the groups), or push a
 branch named `build/linux/<name>` or `build/windows/<name>` to build that commit
 with the groups in its `groups.txt`.
 
+A release (tag `<chromium version>-ngNN`) carries the Linux tar.xz and the
+Windows zip, each with its line in `SHA256SUMS`. A build for one platform only is
+published as a prerelease, so that tools which pick the latest stable release (a
+package updater, for instance) never take a release without their platform's
+file.
+
 To move to a new upstream version: change the two pinned commits in the workflow,
 rebase the patches on that Chromium version, and build.
 
