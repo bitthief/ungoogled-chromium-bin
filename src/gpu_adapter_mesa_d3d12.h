@@ -45,6 +45,15 @@
 #define GPU_ADAPTER_MESA_D3D12_NO_CFI
 #endif
 
+// The DXCore interfaces are implemented in libdxcore.so, outside the LTO unit:
+// public LTO visibility keeps whole-program devirtualisation (and CFI's type
+// tests) from assuming every implementation is known.
+#if defined(__clang__)
+#define GPU_ADAPTER_MESA_D3D12_EXTERNAL [[clang::lto_visibility_public]]
+#else
+#define GPU_ADAPTER_MESA_D3D12_EXTERNAL
+#endif
+
 namespace gpu_adapter_mesa_d3d12 {
 
 // The size of the buffer Mesa reads an adapter's driver description into
@@ -89,7 +98,7 @@ struct HardwareId {
   uint32_t revision;
 };
 
-struct Unknown {
+struct GPU_ADAPTER_MESA_D3D12_EXTERNAL Unknown {
   virtual int32_t QueryInterface(const Guid& iid, void** object) = 0;
   virtual uint32_t AddRef() = 0;
   virtual uint32_t Release() = 0;
@@ -99,7 +108,7 @@ struct Unknown {
   ~Unknown() = default;
 };
 
-struct AdapterInterface : Unknown {
+struct GPU_ADAPTER_MESA_D3D12_EXTERNAL AdapterInterface : Unknown {
   virtual bool IsValid() = 0;
   virtual bool IsAttributeSupported(const Guid& attribute) = 0;
   virtual bool IsPropertySupported(uint32_t property) = 0;
@@ -111,7 +120,7 @@ struct AdapterInterface : Unknown {
   ~AdapterInterface() = default;
 };
 
-struct AdapterListInterface : Unknown {
+struct GPU_ADAPTER_MESA_D3D12_EXTERNAL AdapterListInterface : Unknown {
   virtual int32_t GetAdapter(uint32_t index, const Guid& iid, void** adapter) = 0;
   virtual uint32_t GetAdapterCount() = 0;
   // Further functions exist and are not called.
@@ -120,7 +129,7 @@ struct AdapterListInterface : Unknown {
   ~AdapterListInterface() = default;
 };
 
-struct AdapterFactoryInterface : Unknown {
+struct GPU_ADAPTER_MESA_D3D12_EXTERNAL AdapterFactoryInterface : Unknown {
   virtual int32_t CreateAdapterList(uint32_t attribute_count,
                                     const Guid* attributes,
                                     const Guid& iid,
@@ -224,13 +233,15 @@ inline bool ContainsIgnoringCase(const std::string& text, const char* needle) {
 
 // The index of the adapter Mesa's d3d12 driver takes (choose_dxcore_adapter in
 // d3d12_dxcore_screen.cpp, Mesa 26): the first whose description contains
-// |adapter_name|, ignoring case; without a name or a match the first integrated
-// adapter; else the first.
+// |adapter_name|, ignoring case (an adapter whose description could not be read
+// is skipped, as Mesa skips it; so an empty name takes the first readable one);
+// without a name or a match the first integrated adapter; else the first.
 inline size_t PredictMesaChoice(const std::vector<Adapter>& adapters,
                                 const char* adapter_name) {
   if (adapter_name) {
     for (size_t i = 0; i < adapters.size(); ++i) {
-      if (ContainsIgnoringCase(adapters[i].description, adapter_name))
+      if (!adapters[i].description.empty() &&
+          ContainsIgnoringCase(adapters[i].description, adapter_name))
         return i;
     }
   }
@@ -298,22 +309,10 @@ inline std::string Printable(const std::string& text) {
   return out;
 }
 
-// Applies the process-wide list (gpu_adapter_blocklist::FromEnvironment()) to
-// Mesa's d3d12 adapter choice by changing this process's environment. Call it
-// once, in the GPU process, before Mesa is loaded: content/gpu/gpu_main.cc calls
-// it right after 0001's EnsureGpuAdapterBlocklistEnvironment(), at the top of
-// GpuMain, before it creates its ChildProcess, thread pool and GpuInit. The
-// GPU's own threads do not exist yet, which is why setenv() is acceptable
-// there; 0001 already writes the environment at the same point. With
-// --in-process-gpu the GPU runs in the browser process, GpuMain is not reached
-// and Mesa is not steered. Returns what was done, for the caller's log.
-inline Decision ApplyToEnvironment() {
-  const std::vector<gpu_adapter_blocklist::Entry>& entries =
-      gpu_adapter_blocklist::FromEnvironment();
-  if (entries.empty())
-    return Decision();
-  const Decision decision = Decide(
-      EnumerateAdapters(), entries, getenv("MESA_D3D12_DEFAULT_ADAPTER_NAME"));
+// The environment |decision| asks for: MESA_D3D12_DEFAULT_ADAPTER_NAME for
+// kSelect, GALLIUM_DRIVER and LIBGL_ALWAYS_SOFTWARE for kSoftware, nothing for
+// kNone.
+inline void SetEnvironmentFor(const Decision& decision) {
   switch (decision.action) {
     case Decision::Action::kNone:
       break;
@@ -329,6 +328,27 @@ inline Decision ApplyToEnvironment() {
       setenv("LIBGL_ALWAYS_SOFTWARE", "1", 1);
       break;
   }
+}
+
+// Applies the process-wide list (gpu_adapter_blocklist::FromEnvironment()) to
+// Mesa's d3d12 adapter choice by changing this process's environment. Call it
+// once, in the GPU process, before Mesa is loaded: content/gpu/gpu_main.cc calls
+// it right after 0001's EnsureGpuAdapterBlocklistEnvironment(), at the top of
+// GpuMain, before it creates its ChildProcess, thread pool and GpuInit. The
+// GPU's own threads are not started yet; a thread the content layer started
+// earlier (a HangWatcher, for one) may already run, and a getenv() there racing
+// this setenv() is the residual risk - the same one 0001 takes at the same
+// point. With --in-process-gpu the GPU runs in the browser process, GpuMain is
+// not reached and Mesa is not steered. Returns what was done, for the caller's
+// log.
+inline Decision ApplyToEnvironment() {
+  const std::vector<gpu_adapter_blocklist::Entry>& entries =
+      gpu_adapter_blocklist::FromEnvironment();
+  if (entries.empty())
+    return Decision();
+  const Decision decision = Decide(
+      EnumerateAdapters(), entries, getenv("MESA_D3D12_DEFAULT_ADAPTER_NAME"));
+  SetEnvironmentFor(decision);
   return decision;
 }
 
