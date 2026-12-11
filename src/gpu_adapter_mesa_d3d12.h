@@ -34,7 +34,22 @@
 
 #include "gpu_adapter_blocklist.h"
 
+// The DXCore calls below go through a function pointer from dlsym() and through
+// libdxcore.so's own vtables, neither of which is part of Chromium's CFI type
+// set: an official Linux build (is_cfi, cfi-icall and cfi-vcall) would trap at
+// the first call. Only the function that makes those calls opts out.
+#if defined(__clang__)
+#define GPU_ADAPTER_MESA_D3D12_NO_CFI \
+  __attribute__((no_sanitize("cfi-icall", "cfi-vcall", "cfi-nvcall")))
+#else
+#define GPU_ADAPTER_MESA_D3D12_NO_CFI
+#endif
+
 namespace gpu_adapter_mesa_d3d12 {
+
+// The size of the buffer Mesa reads an adapter's driver description into
+// (choose_dxcore_adapter in d3d12_dxcore_screen.cpp, Mesa 26: char[256]).
+inline constexpr size_t kMesaDescriptionSize = 256;
 
 struct Adapter {
   uint32_t vendor_id = 0;
@@ -122,7 +137,7 @@ using CreateAdapterFactoryFunction = int32_t (*)(const Guid& iid, void** factory
 
 // The adapters Mesa's d3d12 driver chooses from, in its order. Empty when this
 // is not a DXCore system (no libdxcore.so, or it lists nothing).
-inline std::vector<Adapter> EnumerateAdapters() {
+GPU_ADAPTER_MESA_D3D12_NO_CFI inline std::vector<Adapter> EnumerateAdapters() {
   std::vector<Adapter> adapters;
   // The name Mesa loads. Never closed: Mesa loads it again right after.
   void* library = dlopen("libdxcore.so", RTLD_NOW | RTLD_LOCAL);
@@ -164,9 +179,11 @@ inline std::vector<Adapter> EnumerateAdapters() {
                                &integrated) >= 0) {
         entry.integrated = integrated;
       }
+      // A description longer than Mesa's buffer is one Mesa cannot read, so it
+      // stays empty here too: never a name to select.
       size_t size = 0;
       if (adapter->GetPropertySize(dxcore::kPropertyDriverDescription, &size) >= 0 &&
-          size > 0 && size < 4096) {
+          size > 0 && size <= kMesaDescriptionSize) {
         std::string text(size, '\0');
         if (adapter->GetProperty(dxcore::kPropertyDriverDescription, size,
                                  text.data()) >= 0) {
@@ -270,10 +287,26 @@ inline Decision Decide(const std::vector<Adapter>& adapters,
   return decision;
 }
 
+// |text| with every byte below 0x20 or equal to 0x7f shown as '?': a driver
+// description is the driver's text, logged as it is otherwise.
+inline std::string Printable(const std::string& text) {
+  std::string out(text);
+  for (char& c : out) {
+    if (static_cast<unsigned char>(c) < 0x20 || c == 0x7f)
+      c = '?';
+  }
+  return out;
+}
+
 // Applies the process-wide list (gpu_adapter_blocklist::FromEnvironment()) to
 // Mesa's d3d12 adapter choice by changing this process's environment. Call it
-// once, in the GPU process, before Mesa is loaded. Returns what was done, for
-// the caller's log.
+// once, in the GPU process, before Mesa is loaded: content/gpu/gpu_main.cc calls
+// it right after 0001's EnsureGpuAdapterBlocklistEnvironment(), at the top of
+// GpuMain, before it creates its ChildProcess, thread pool and GpuInit. The
+// GPU's own threads do not exist yet, which is why setenv() is acceptable
+// there; 0001 already writes the environment at the same point. With
+// --in-process-gpu the GPU runs in the browser process, GpuMain is not reached
+// and Mesa is not steered. Returns what was done, for the caller's log.
 inline Decision ApplyToEnvironment() {
   const std::vector<gpu_adapter_blocklist::Entry>& entries =
       gpu_adapter_blocklist::FromEnvironment();
@@ -289,7 +322,9 @@ inline Decision ApplyToEnvironment() {
       break;
     case Decision::Action::kSoftware:
       // Mesa treats d3d12 as one of its software-path drivers, so
-      // LIBGL_ALWAYS_SOFTWARE alone does not exclude it.
+      // LIBGL_ALWAYS_SOFTWARE alone does not exclude it. GALLIUM_DRIVER is
+      // process-wide: a GPU of its own in the same guest (DDA) renders in
+      // software too. Only when every DXCore adapter is on the list.
       setenv("GALLIUM_DRIVER", "llvmpipe", 1);
       setenv("LIBGL_ALWAYS_SOFTWARE", "1", 1);
       break;

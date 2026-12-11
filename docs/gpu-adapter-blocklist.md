@@ -77,11 +77,16 @@ DXCore list before Mesa is loaded and works out Mesa's choice:
 - the choice is on the list and another adapter is not: the GPU process sets
   `MESA_D3D12_DEFAULT_ADAPTER_NAME` to that adapter's description;
 - every adapter is on the list: it sets `GALLIUM_DRIVER=llvmpipe` and
-  `LIBGL_ALWAYS_SOFTWARE=1`, and OpenGL renders in software.
+  `LIBGL_ALWAYS_SOFTWARE=1`, and OpenGL renders in software. Both are
+  process-wide: a GPU of the guest's own (a DDA device with its own Mesa driver)
+  renders in software too.
 
 One warning names the skipped adapter. The ids are DXCore's, the host GPU's PCI
 ids (`10de:249c`), not those of the `1414:008e` device `lspci` shows in the
-guest. Without `libdxcore.so` this does nothing.
+guest. Without `libdxcore.so` this does nothing. A description longer than
+Mesa's 256-byte buffer is never used as a name. With `--in-process-gpu` the GPU
+runs in the browser process, the GPU process's start-up is not reached and Mesa
+is not steered.
 
 ## Not covered
 
@@ -113,8 +118,13 @@ adapter from the operating system or from other processes.
 
 The parse-and-match code has a standalone test (`src/`), and so has the Mesa
 d3d12 choice, which also lists a machine's DXCore adapters
-(`gpu_adapter_mesa_d3d12_test.cc`). Patch `0005` has not been compiled as part
-of Chromium yet. The four ANGLE files
+(`gpu_adapter_mesa_d3d12_test.cc`; it also runs the real DXCore enumeration and
+`ApplyToEnvironment`, and passes under clang's CFI). Patch `0005` was compiled
+into the Linux build (run 48680881375, before its CFI fix), not yet into a
+Windows one; on Windows its code is behind `BUILDFLAG(IS_LINUX)`. The DXCore
+calls are exempt from CFI (`cfi-icall`, `cfi-vcall`, `cfi-nvcall`): they go
+through `dlsym()` and `libdxcore.so`'s vtables, which an official build's CFI
+would otherwise stop at the first call. The four ANGLE files
 that build on Linux pass a compiler syntax check against the Chromium tree.
 Everything else is first compiled by the build workflows; behaviour on real
 hardware has to be confirmed per machine with `chrome://gpu` and the log.

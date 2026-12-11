@@ -25,10 +25,13 @@ int g_failures = 0;
 
 using gpu_adapter_blocklist::Parse;
 using gpu_adapter_mesa_d3d12::Adapter;
+using gpu_adapter_mesa_d3d12::ApplyToEnvironment;
 using gpu_adapter_mesa_d3d12::Decide;
 using gpu_adapter_mesa_d3d12::Decision;
+using gpu_adapter_mesa_d3d12::EnumerateAdapters;
 using gpu_adapter_mesa_d3d12::kNoAdapter;
 using gpu_adapter_mesa_d3d12::PredictMesaChoice;
+using gpu_adapter_mesa_d3d12::Printable;
 
 Adapter Make(uint32_t vendor, uint32_t device, bool integrated, const char* name) {
   Adapter adapter;
@@ -156,11 +159,38 @@ int PrintMachine(const char* list) {
 
 }  // namespace
 
+void TestPrintable() {
+  EXPECT(Printable("NVIDIA GeForce") == "NVIDIA GeForce");
+  EXPECT(Printable(std::string("a\nb\x1b[1m\x7f", 8)) == "a?b?[1m?");
+  EXPECT(Printable("") == "");
+}
+
+// ApplyToEnvironment end to end, on whatever DXCore this machine has (none is
+// fine): a list that names no real adapter changes nothing, and the result is
+// Decide()'s on the same enumeration. The list is read once per process, so
+// this runs before anything else reads it.
+void TestApplyToEnvironment() {
+  setenv(gpu_adapter_blocklist::kEnvVar, "ffff:fffe", 1);
+  unsetenv("MESA_D3D12_DEFAULT_ADAPTER_NAME");
+  unsetenv("GALLIUM_DRIVER");
+  unsetenv("LIBGL_ALWAYS_SOFTWARE");
+  const Decision expected =
+      Decide(EnumerateAdapters(), Parse("ffff:fffe"), nullptr);
+  const Decision d = ApplyToEnvironment();
+  EXPECT(expected.action == Decision::Action::kNone);
+  EXPECT(d.action == Decision::Action::kNone);
+  EXPECT(getenv("MESA_D3D12_DEFAULT_ADAPTER_NAME") == nullptr);
+  EXPECT(getenv("GALLIUM_DRIVER") == nullptr);
+  EXPECT(getenv("LIBGL_ALWAYS_SOFTWARE") == nullptr);
+}
+
 int main(int argc, char** argv) {
   if (argc > 1)
     return PrintMachine(argv[1]);
+  TestApplyToEnvironment();
   TestPredict();
   TestDecide();
+  TestPrintable();
   if (g_failures) {
     fprintf(stderr, "%d failure(s)\n", g_failures);
     return 1;
