@@ -1,0 +1,134 @@
+# Build arguments for the CPU target and the optimization level.
+#
+#   ucb_x86_march    instruction set for all x64 code ("x86-64-v3", "znver3")
+#   ucb_x86_mtune    CPU the code is tuned for ("znver3")
+#   ucb_optimize_o3  -O3 instead of -O2 where Chromium optimizes for speed
+#
+# All three default to Chromium's behaviour. The idea follows Thorium's
+# thorium-build-config-and-simd.patch (BSD-3-Clause, Alex313031 and
+# RobRich999); the code is written for this repository.
+
+--- a/build/config/BUILDCONFIG.gn
++++ b/build/config/BUILDCONFIG.gn
+@@ -170,6 +170,21 @@
+   # https://chromium.googlesource.com/chromium/src/+/main/docs/component_build.md
+   is_component_build = is_debug && current_os != "android" &&
+                        current_os != "ios" && current_os != "watchos"
++}
++
++declare_args() {
++  # ungoogled-chromium-bin: the x86-64 instruction set all x64 code is compiled
++  # for, as the compiler names it: "x86-64-v3", "znver3", ... Empty keeps
++  # Chromium's baseline. The build also runs tools it has just compiled, so the
++  # machine that builds must support the set as well.
++  ucb_x86_march = ""
++
++  # The CPU the code is tuned for (scheduling, not instruction set): "znver3",
++  # ... Empty keeps the compiler's default.
++  ucb_x86_mtune = ""
++
++  # -O3 instead of -O2 where Chromium optimizes for speed.
++  ucb_optimize_o3 = false
+ }
+ 
+ assert(!(is_debug && is_official_build), "Can't do official debug builds")
+@@ -444,6 +459,9 @@
+   default_compiler_configs += [ "//build/config/zos:compiler" ]
+ }
+ 
++# ungoogled-chromium-bin: last, so that it adds to what the configs above chose.
++default_compiler_configs += [ "//build/config/compiler:ucb_x86_cpu" ]
++
+ # Static libraries and source sets use only the compiler ones.
+ set_defaults("static_library") {
+   configs = default_compiler_configs
+--- a/build/config/compiler/BUILD.gn
++++ b/build/config/compiler/BUILD.gn
+@@ -2519,6 +2519,40 @@
+   }
+ }
+ 
++# ungoogled-chromium-bin: the instruction set and tuning chosen with
++# ucb_x86_march and ucb_x86_mtune, for all x64 code on Linux and Windows.
++config("ucb_x86_cpu") {
++  cflags = []
++  rustflags = []
++  if (is_clang && current_cpu == "x64" && (is_linux || is_win)) {
++    if (ucb_x86_march != "") {
++      if (is_win) {
++        # clang-cl puts every /clang: argument after all the others, so a
++        # /clang:-march here would override a target's own /arch (skcms'
++        # AVX-512 file). /arch is positional and a later one wins.
++        if (ucb_x86_march == "x86-64-v3") {
++          cflags += [ "/arch:AVX2" ]
++        } else if (ucb_x86_march == "x86-64-v4") {
++          cflags += [ "/arch:AVX512" ]
++        } else {
++          cflags += [ "/clang:-march=" + ucb_x86_march ]
++        }
++      } else {
++        cflags += [ "-march=" + ucb_x86_march ]
++      }
++      rustflags += [ "-Ctarget-cpu=" + ucb_x86_march ]
++    }
++    if (ucb_x86_mtune != "") {
++      if (is_win) {
++        cflags += [ "/clang:-mtune=" + ucb_x86_mtune ]
++      } else {
++        cflags += [ "-mtune=" + ucb_x86_mtune ]
++      }
++      rustflags += [ "-Ztune-cpu=" + ucb_x86_mtune ]
++    }
++  }
++}
++
+ # Optimization -----------------------------------------------------------------
+ #
+ # The BUILDCONFIG file sets the "default_optimization" config on targets by
+@@ -2669,11 +2703,14 @@
+ config("optimize") {
+   if (is_win) {
+     # clang-cl's /O2 corresponds to clang's -O3, and really want -O2 for
+-    # consistency with the other platforms.
+-    cflags = [
+-               "/O2",
+-               "/clang:-O2",
+-             ] + common_optimize_on_cflags
++    # consistency with the other platforms. ucb_optimize_o3 asks for -O3.
++    cflags = [ "/O2" ]
++    if (ucb_optimize_o3) {
++      cflags += [ "/clang:-O3" ]
++    } else {
++      cflags += [ "/clang:-O2" ]
++    }
++    cflags += common_optimize_on_cflags
+ 
+     # The `-O3` for clang turns on extra optimizations compared to the standard
+     # `-O2`. But for rust, `-Copt-level=3` is the default and is thus reliable
+@@ -2703,6 +2740,9 @@
+     # Similar to clang, we optimize with `-Copt-level=s` to keep loop
+     # vectorization while otherwise optimizing for size.
+     rustflags = [ "-Copt-level=s" ]
++  } else if (ucb_optimize_o3 && is_linux) {
++    cflags = [ "-O3" ] + common_optimize_on_cflags
++    rustflags = [ "-Copt-level=3" ]
+   } else {
+     cflags = [ "-O2" ] + common_optimize_on_cflags
+ 
+@@ -2755,9 +2795,15 @@
+   if (is_win) {
+     # Favor speed over size, /O2 must be before the common flags.
+     # /O2 implies /Ot, /Oi, and /GF.
+-    cflags = [ "/O2" ] + common_optimize_on_cflags
++    cflags = [ "/O2" ]
++    if (ucb_optimize_o3) {
++      cflags += [ "/clang:-O3" ]
++    }
++    cflags += common_optimize_on_cflags
+   } else if (optimize_for_fuzzing) {
+     cflags = [ "-O1" ] + common_optimize_on_cflags
++  } else if (ucb_optimize_o3 && is_linux) {
++    cflags = [ "-O3" ] + common_optimize_on_cflags
+   } else {
+     cflags = [ "-O2" ] + common_optimize_on_cflags
+   }

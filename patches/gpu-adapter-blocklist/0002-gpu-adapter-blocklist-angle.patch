@@ -1,0 +1,475 @@
+# --gpu-adapter-blocklist, the ANGLE part: the Direct3D 11 adapter choice (also
+# when an adapter is asked for by LUID or device id), the Vulkan physical device
+# choice, the EGL device choice on Linux and the system-info scans (PCI, DXGI,
+# Vulkan) skip an adapter on the list. gpu_adapter_blocklist.h is copied as
+# common/GpuAdapterBlocklist.h; keep it identical to gpu/config's copy.
+
+--- /dev/null
++++ b/third_party/angle/src/common/GpuAdapterBlocklist.h
+@@ -0,0 +1,176 @@
++// Copyright 2026 The ungoogled-chromium-bin Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++//
++// --gpu-adapter-blocklist: a list of PCI vendor:device ids of GPU adapters the
++// browser must not create a device on.
++//
++// This header is self-contained standard C++ on purpose: the same file is
++// copied into Chromium (gpu/config), ANGLE and Dawn by the patch set, because
++// the three trees share no base library. Keep the copies identical.
++//
++// Syntax (switch value and environment variable):
++//   entry[,entry...]      entries may also be separated by ';' or whitespace
++//   entry  = vendor[:device]
++//   vendor = 1-4 hex digits, an optional 0x prefix
++//   device = 1-4 hex digits, an optional 0x prefix, or '*'; omitted means '*'
++// Examples: "1002:1638"  "10de:*"  "0x1002:0x1638,8086"
++// An entry that does not parse is ignored (and reported by Parse()); it never
++// widens the list.
++
++#ifndef COMMON_GPUADAPTERBLOCKLIST_H_
++#define COMMON_GPUADAPTERBLOCKLIST_H_
++
++#include <stdint.h>
++#include <stdlib.h>
++
++#include <string>
++#include <vector>
++
++#if defined(_WIN32)
++// Declared here instead of including <windows.h>: this header is included from
++// files that must not pull it in. The declaration matches processenv.h.
++extern "C" __declspec(dllimport) unsigned long __stdcall
++GetEnvironmentVariableA(const char* name, char* buffer, unsigned long size);
++#endif
++
++namespace gpu_adapter_blocklist {
++
++// The environment variable the GPU process (and the browser process) export
++// from the command-line switch, read by ANGLE and Dawn.
++inline constexpr char kEnvVar[] = "CHROMIUM_GPU_ADAPTER_BLOCKLIST";
++
++struct Entry {
++  uint32_t vendor_id = 0;
++  uint32_t device_id = 0;
++  bool any_device = false;
++};
++
++namespace internal {
++
++inline bool IsSeparator(char c) {
++  return c == ',' || c == ';' || c == ' ' || c == '\t' || c == '\n' ||
++         c == '\r';
++}
++
++// Parses 1-4 hex digits with an optional 0x/0X prefix.
++inline bool ParseHex16(const std::string& text, uint32_t* out) {
++  size_t pos = 0;
++  if (text.size() >= 2 && text[0] == '0' && (text[1] == 'x' || text[1] == 'X'))
++    pos = 2;
++  const size_t digits = text.size() - pos;
++  if (digits < 1 || digits > 4)
++    return false;
++  uint32_t value = 0;
++  for (; pos < text.size(); ++pos) {
++    const char c = text[pos];
++    uint32_t nibble;
++    if (c >= '0' && c <= '9')
++      nibble = static_cast<uint32_t>(c - '0');
++    else if (c >= 'a' && c <= 'f')
++      nibble = static_cast<uint32_t>(c - 'a') + 10;
++    else if (c >= 'A' && c <= 'F')
++      nibble = static_cast<uint32_t>(c - 'A') + 10;
++    else
++      return false;
++    value = (value << 4) | nibble;
++  }
++  *out = value;
++  return true;
++}
++
++inline bool ParseEntry(const std::string& token, Entry* out) {
++  const size_t colon = token.find(':');
++  Entry entry;
++  if (colon == std::string::npos) {
++    entry.any_device = true;
++    if (!ParseHex16(token, &entry.vendor_id))
++      return false;
++  } else {
++    if (token.find(':', colon + 1) != std::string::npos)
++      return false;
++    if (!ParseHex16(token.substr(0, colon), &entry.vendor_id))
++      return false;
++    const std::string device = token.substr(colon + 1);
++    if (device == "*") {
++      entry.any_device = true;
++    } else if (!ParseHex16(device, &entry.device_id)) {
++      return false;
++    }
++  }
++  // Vendor 0 is what an unknown adapter reports; never match it.
++  if (entry.vendor_id == 0)
++    return false;
++  *out = entry;
++  return true;
++}
++
++}  // namespace internal
++
++// Parses |value|. Entries that do not parse are appended to |rejected| (when
++// not null) and otherwise ignored.
++inline std::vector<Entry> Parse(const std::string& value,
++                                std::vector<std::string>* rejected = nullptr) {
++  std::vector<Entry> entries;
++  size_t pos = 0;
++  while (pos < value.size()) {
++    while (pos < value.size() && internal::IsSeparator(value[pos]))
++      ++pos;
++    size_t end = pos;
++    while (end < value.size() && !internal::IsSeparator(value[end]))
++      ++end;
++    if (end > pos) {
++      const std::string token = value.substr(pos, end - pos);
++      Entry entry;
++      if (internal::ParseEntry(token, &entry))
++        entries.push_back(entry);
++      else if (rejected)
++        rejected->push_back(token);
++    }
++    pos = end;
++  }
++  return entries;
++}
++
++inline bool Matches(const std::vector<Entry>& entries,
++                    uint32_t vendor_id,
++                    uint32_t device_id) {
++  for (const Entry& entry : entries) {
++    if (entry.vendor_id == vendor_id &&
++        (entry.any_device || entry.device_id == device_id)) {
++      return true;
++    }
++  }
++  return false;
++}
++
++// The process-wide list, read once from the environment variable. Thread-safe
++// (a function-local static); the variable must be set before the first call.
++inline const std::vector<Entry>& FromEnvironment() {
++  static const std::vector<Entry> entries = [] {
++#if defined(_WIN32)
++    // The process environment block, not the C runtime's copy: each DLL with
++    // a static runtime has its own getenv() snapshot.
++    char buffer[1024];
++    const unsigned long length =
++        GetEnvironmentVariableA(kEnvVar, buffer, sizeof(buffer));
++    if (length == 0 || length >= sizeof(buffer))
++      return std::vector<Entry>();
++    return Parse(std::string(buffer, length));
++#else
++    const char* value = getenv(kEnvVar);
++    return value ? Parse(value) : std::vector<Entry>();
++#endif
++  }();
++  return entries;
++}
++
++// True when the adapter with these PCI ids is on the process-wide list.
++inline bool IsBlocked(uint32_t vendor_id, uint32_t device_id) {
++  const std::vector<Entry>& entries = FromEnvironment();
++  return !entries.empty() && Matches(entries, vendor_id, device_id);
++}
++
++}  // namespace gpu_adapter_blocklist
++
++#endif  // COMMON_GPUADAPTERBLOCKLIST_H_
+--- a/third_party/angle/src/libANGLE/renderer/d3d/d3d11/Renderer11.cpp
++++ b/third_party/angle/src/libANGLE/renderer/d3d/d3d11/Renderer11.cpp
+@@ -16,6 +16,7 @@
+ #include <sstream>
+ 
+ #include "anglebase/no_destructor.h"
++#include "common/GpuAdapterBlocklist.h"
+ #include "common/SimpleMutex.h"
+ #include "common/debug.h"
+ #include "common/tls.h"
+@@ -682,6 +683,18 @@
+                               "Could not create DXGI factory");
+         }
+ 
++        // An adapter on the GPU adapter blocklist (the browser's --gpu-adapter-blocklist) is
++        // never chosen, also not when it is asked for by LUID or device id.
++        auto isBlocked = [](const DXGI_ADAPTER_DESC &adapterDesc) {
++            if (!gpu_adapter_blocklist::IsBlocked(adapterDesc.VendorId, adapterDesc.DeviceId))
++            {
++                return false;
++            }
++            WARN() << "GPU adapter blocklist: ANGLE D3D11 skips the adapter " << std::hex
++                   << adapterDesc.VendorId << ":" << adapterDesc.DeviceId;
++            return true;
++        };
++
+         // Prefer EGL_PLATFORM_ANGLE_DEVICE_TYPE_ANGLE over specific adapter requests if the user
+         // requests a non-hardware adapter.
+         const egl::AttributeMap &attributes = mDisplay->getAttributeMap();
+@@ -702,7 +715,7 @@
+             for (UINT i = 0; SUCCEEDED(factory->EnumAdapters(i, &temp)); i++)
+             {
+                 DXGI_ADAPTER_DESC desc;
+-                if (SUCCEEDED(temp->GetDesc(&desc)))
++                if (SUCCEEDED(temp->GetDesc(&desc)) && !isBlocked(desc))
+                 {
+                     // EGL_ANGLE_platform_angle_d3d_luid
+                     if (desc.AdapterLuid.HighPart == high && desc.AdapterLuid.LowPart == low)
+@@ -735,7 +748,7 @@
+                 DXGI_ADAPTER_DESC desc;
+                 if (SUCCEEDED(temp->GetDesc(&desc)))
+                 {
+-                    if (!IsMicrosoft(desc.VendorId))
++                    if (!IsMicrosoft(desc.VendorId) && !isBlocked(desc))
+                     {
+                         mDxgiAdapter = std::move(temp);
+                         break;
+@@ -746,8 +759,18 @@
+ 
+         if (!mDxgiAdapter)
+         {
+-            hr = factory->EnumAdapters(0, &mDxgiAdapter);
+-            if (FAILED(hr))
++            // The first adapter that is not blocked (upstream: adapter 0).
++            angle::ComPtr<IDXGIAdapter> temp;
++            for (UINT i = 0; SUCCEEDED(factory->EnumAdapters(i, &temp)); i++)
++            {
++                DXGI_ADAPTER_DESC desc;
++                if (FAILED(temp->GetDesc(&desc)) || !isBlocked(desc))
++                {
++                    mDxgiAdapter = std::move(temp);
++                    break;
++                }
++            }
++            if (!mDxgiAdapter)
+             {
+                 return egl::Error(EGL_NOT_INITIALIZED, D3D11_INIT_OTHER_ERROR,
+                                   "Could not retrieve DXGI adapter");
+--- a/third_party/angle/src/libANGLE/renderer/vulkan/vk_renderer.cpp
++++ b/third_party/angle/src/libANGLE/renderer/vulkan/vk_renderer.cpp
+@@ -22,6 +22,7 @@
+ #include <fstream>
+ 
+ #include "anglebase/no_destructor.h"
++#include "common/GpuAdapterBlocklist.h"
+ #include "common/debug.h"
+ #include "common/platform.h"
+ #include "common/system_utils.h"
+@@ -2758,6 +2759,28 @@
+     std::vector<VkPhysicalDevice> physicalDevices(physicalDeviceCount);
+     ANGLE_VK_TRY(context, VK_CALL(vkEnumeratePhysicalDevices, mInstance, &physicalDeviceCount,
+                                   physicalDevices.data()));
++
++    // Drop the devices on the GPU adapter blocklist (the browser's --gpu-adapter-blocklist)
++    // before one is chosen.
++    {
++        std::vector<VkPhysicalDevice> allowedDevices;
++        for (VkPhysicalDevice candidate : physicalDevices)
++        {
++            VkPhysicalDeviceProperties candidateProperties = {};
++            vkGetPhysicalDeviceProperties(candidate, &candidateProperties);
++            if (gpu_adapter_blocklist::IsBlocked(candidateProperties.vendorID,
++                                                 candidateProperties.deviceID))
++            {
++                WARN() << "GPU adapter blocklist: ANGLE Vulkan skips the device " << std::hex
++                       << candidateProperties.vendorID << ":" << candidateProperties.deviceID;
++                continue;
++            }
++            allowedDevices.push_back(candidate);
++        }
++        physicalDevices = std::move(allowedDevices);
++    }
++    ANGLE_VK_CHECK(context, !physicalDevices.empty(), VK_ERROR_INITIALIZATION_FAILED);
++
+     VK_CALL_WITH_API(
+         VulkanApiFunction::vkGetPhysicalDeviceProperties2,
+         ChoosePhysicalDevice(vkGetPhysicalDeviceProperties2, physicalDevices, mEnabledICD,
+--- a/third_party/angle/src/libANGLE/renderer/gl/egl/FunctionsEGL.cpp
++++ b/third_party/angle/src/libANGLE/renderer/gl/egl/FunctionsEGL.cpp
+@@ -10,6 +10,8 @@
+ 
+ #include <algorithm>
+ 
++#include "common/GpuAdapterBlocklist.h"
++#include "common/debug.h"
+ #include "common/platform.h"
+ #include "common/string_utils.h"
+ #include "libANGLE/renderer/driver_utils.h"
+@@ -38,6 +40,50 @@
+     return false;
+ }
+ 
++#if defined(ANGLE_HAS_LIBDRM)
++// True when the EGL device is a PCI GPU on the GPU adapter blocklist (the browser's
++// --gpu-adapter-blocklist). A device whose DRM node or PCI ids cannot be read is not blocked.
++bool IsBlockedEGLDevice(PFNEGLQUERYDEVICESTRINGEXTPROC queryDeviceStringEXTPtr, EGLDeviceEXT device)
++{
++    if (gpu_adapter_blocklist::FromEnvironment().empty())
++    {
++        return false;
++    }
++
++    const char *filename = queryDeviceStringEXTPtr(device, EGL_DRM_DEVICE_FILE_EXT);
++    if (!filename)
++    {
++        return false;
++    }
++
++    int fd = open(filename, O_RDWR);
++    if (fd < 0)
++    {
++        return false;
++    }
++
++    bool blocked           = false;
++    drmDevicePtr drmDevice = nullptr;
++    if (drmGetDevice2(fd, 0, &drmDevice) == 0 && drmDevice != nullptr)
++    {
++        if (drmDevice->bustype == DRM_BUS_PCI)
++        {
++            const uint32_t vendorId = drmDevice->deviceinfo.pci->vendor_id;
++            const uint32_t deviceId = drmDevice->deviceinfo.pci->device_id;
++            blocked                 = gpu_adapter_blocklist::IsBlocked(vendorId, deviceId);
++            if (blocked)
++            {
++                WARN() << "GPU adapter blocklist: ANGLE EGL skips the device " << std::hex
++                       << vendorId << ":" << deviceId << " (" << filename << ")";
++            }
++        }
++        drmFreeDevice(&drmDevice);
++    }
++    close(fd);
++    return blocked;
++}
++#endif  // defined(ANGLE_HAS_LIBDRM)
++
+ bool IsValidPlatformTypeForPlatformDisplayConnection(EGLAttrib platformType)
+ {
+     switch (platformType)
+@@ -511,9 +557,24 @@
+         return EGL_NO_DISPLAY;
+     }
+ 
++#if defined(ANGLE_HAS_LIBDRM)
++    PFNEGLQUERYDEVICESTRINGEXTPROC queryDeviceStringEXTPtr = nullptr;
++    if (!hasExtension("EGL_EXT_device_query") ||
++        !SetPtr(&queryDeviceStringEXTPtr, getProcAddress("eglQueryDeviceStringEXT")))
++    {
++        queryDeviceStringEXTPtr = nullptr;
++    }
++#endif  // defined(ANGLE_HAS_LIBDRM)
++
+     // Look for the first native device that gives us a valid display.
+     for (const EGLDeviceEXT device : devices)
+     {
++#if defined(ANGLE_HAS_LIBDRM)
++        if (queryDeviceStringEXTPtr && IsBlockedEGLDevice(queryDeviceStringEXTPtr, device))
++        {
++            continue;
++        }
++#endif  // defined(ANGLE_HAS_LIBDRM)
+         EGLDisplay display = getPlatformDisplayEXTPtr(EGL_PLATFORM_DEVICE_EXT, device, nullptr);
+         if (mFnPtrs->getErrorPtr() == EGL_SUCCESS &&
+             mFnPtrs->initializePtr(display, major, minor) == EGL_TRUE)
+@@ -538,6 +599,12 @@
+     std::map<EGLDeviceEXT, std::string> device_drivers;
+     for (const EGLDeviceEXT device : devices)
+     {
++        // A blocked device gets no entry, so it is never the preferred one.
++        if (IsBlockedEGLDevice(queryDeviceStringEXTPtr, device))
++        {
++            continue;
++        }
++
+         const char *filename = queryDeviceStringEXTPtr(device, EGL_DRM_DEVICE_FILE_EXT);
+         if (!filename)
+         {
+--- a/third_party/angle/src/gpu_info_util/SystemInfo_libpci.cpp
++++ b/third_party/angle/src/gpu_info_util/SystemInfo_libpci.cpp
+@@ -13,6 +13,7 @@
+ #include <unistd.h>
+ #include <fstream>
+ 
++#include "common/GpuAdapterBlocklist.h"
+ #include "common/angleutils.h"
+ #include "common/debug.h"
+ 
+@@ -141,6 +142,14 @@
+             continue;
+         }
+ 
++        // Skip devices on the GPU adapter blocklist (the browser's --gpu-adapter-blocklist)
++        if (gpu_adapter_blocklist::IsBlocked(device->vendor_id, device->device_id))
++        {
++            WARN() << "GPU adapter blocklist: the PCI scan skips the device " << std::hex
++                   << device->vendor_id << ":" << device->device_id;
++            continue;
++        }
++
+         GPUDeviceInfo info;
+         info.vendorId   = device->vendor_id;
+         info.deviceId   = device->device_id;
+--- a/third_party/angle/src/gpu_info_util/SystemInfo_vulkan.cpp
++++ b/third_party/angle/src/gpu_info_util/SystemInfo_vulkan.cpp
+@@ -19,6 +19,7 @@
+ #include <string>
+ #include <vector>
+ 
++#include "common/GpuAdapterBlocklist.h"
+ #include "common/angleutils.h"
+ #include "common/debug.h"
+ #include "common/platform_helpers.h"
+@@ -548,6 +549,23 @@
+         return false;
+     }
+ 
++    // Drop the devices on the GPU adapter blocklist (the browser's --gpu-adapter-blocklist).
++    {
++        std::vector<VkPhysicalDevice> allowedDevices;
++        for (VkPhysicalDevice candidate : physicalDevices)
++        {
++            VkPhysicalDeviceProperties candidateProperties = {};
++            pfnGetPhysicalDeviceProperties(candidate, &candidateProperties);
++            if (!gpu_adapter_blocklist::IsBlocked(candidateProperties.vendorID,
++                                                  candidateProperties.deviceID))
++            {
++                allowedDevices.push_back(candidate);
++            }
++        }
++        physicalDevices     = std::move(allowedDevices);
++        physicalDeviceCount = static_cast<uint32_t>(physicalDevices.size());
++    }
++
+     // If we get to here, we will likely provide a valid answer (unless an unknown vendorID):
+     info->gpus.resize(physicalDeviceCount);
+ 
+--- a/third_party/angle/src/gpu_info_util/SystemInfo_win.cpp
++++ b/third_party/angle/src/gpu_info_util/SystemInfo_win.cpp
+@@ -8,6 +8,7 @@
+ 
+ #include "gpu_info_util/SystemInfo_internal.h"
+ 
++#include "common/GpuAdapterBlocklist.h"
+ #include "common/debug.h"
+ #include "common/string_utils.h"
+ 
+@@ -49,6 +50,13 @@
+         DXGI_ADAPTER_DESC desc;
+         adapter->GetDesc(&desc);
+ 
++        // Skip adapters on the GPU adapter blocklist (the browser's --gpu-adapter-blocklist)
++        if (gpu_adapter_blocklist::IsBlocked(desc.VendorId, desc.DeviceId))
++        {
++            adapter->Release();
++            continue;
++        }
++
+         LARGE_INTEGER umdVersion;
+         if (adapter->CheckInterfaceSupport(__uuidof(IDXGIDevice), &umdVersion) ==
+             DXGI_ERROR_UNSUPPORTED)

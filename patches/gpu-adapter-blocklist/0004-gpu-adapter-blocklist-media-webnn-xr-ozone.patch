@@ -1,0 +1,220 @@
+# --gpu-adapter-blocklist, the rest: the Media Foundation device manager and video
+# encoders, WebNN's ONNX Runtime device pick and WebXR on Windows; VA-API and the
+# Wayland render-node probe on Linux.
+
+--- a/media/base/win/dxgi_device_manager.cc
++++ b/media/base/win/dxgi_device_manager.cc
+@@ -12,6 +12,7 @@
+ 
+ #include "base/check.h"
+ #include "base/logging.h"
++#include "gpu/config/gpu_adapter_filter.h"
+ #include "media/base/win/mf_helpers.h"
+ #include "media/base/win/mf_initializer.h"
+ 
+@@ -148,12 +149,35 @@
+       DXGI_ADAPTER_DESC desc;
+       if (SUCCEEDED(temp->GetDesc(&desc)) &&
+           desc.AdapterLuid.HighPart == luid_.HighPart &&
+-          desc.AdapterLuid.LowPart == luid_.LowPart) {
++          desc.AdapterLuid.LowPart == luid_.LowPart &&
++          !gpu::IsGpuAdapterBlocked(desc.VendorId, desc.DeviceId,
++                                    "the media device manager")) {
+         adapter = temp;
+         break;
+       }
+     }
+   }
++  gpu::EnsureGpuAdapterBlocklistEnvironment();
++  if (!adapter && !gpu_adapter_blocklist::FromEnvironment().empty()) {
++    // With --gpu-adapter-blocklist the default adapter may be a blocked one:
++    // name the first adapter that is not, and fail when there is none.
++    Microsoft::WRL::ComPtr<IDXGIFactory1> factory;
++    HRESULT factory_hr = CreateDXGIFactory1(IID_PPV_ARGS(&factory));
++    RETURN_ON_HR_FAILURE(factory_hr, "Failed to create DXGIFactory1",
++                         factory_hr);
++    Microsoft::WRL::ComPtr<IDXGIAdapter> temp;
++    for (UINT i = 0; SUCCEEDED(factory->EnumAdapters(i, &temp)); i++) {
++      DXGI_ADAPTER_DESC desc;
++      if (SUCCEEDED(temp->GetDesc(&desc)) &&
++          !gpu::IsGpuAdapterBlocked(desc.VendorId, desc.DeviceId,
++                                    "the media device manager")) {
++        adapter = temp;
++        break;
++      }
++    }
++    RETURN_ON_HR_FAILURE(adapter ? S_OK : E_FAIL,
++                         "Every adapter is on --gpu-adapter-blocklist", E_FAIL);
++  }
+   // If adapter is not nullptr, the driver type must be D3D_DRIVER_TYPE_UNKNOWN
+   // or D3D11CreateDevice will return E_INVALIDARG.
+   HRESULT hr = D3D11CreateDevice(
+--- a/media/gpu/windows/mf_video_encoder_util.cc
++++ b/media/gpu/windows/mf_video_encoder_util.cc
+@@ -13,6 +13,7 @@
+ #include "base/win/scoped_variant.h"
+ #include "base/win/win_util.h"
+ #include "build/build_config.h"
++#include "gpu/config/gpu_adapter_filter.h"
+ #include "media/base/media_switches.h"
+ #include "media/base/win/mf_helpers.h"
+ #include "media/base/win/mf_initializer.h"
+@@ -382,6 +383,10 @@
+       DVLOG(2) << "Failed to get description for adapter " << adapter_idx;
+       continue;
+     }
++    if (gpu::IsGpuAdapterBlocked(desc.VendorId, desc.DeviceId,
++                                 "the video encoder enumeration")) {
++      continue;
++    }
+ 
+     Microsoft::WRL::ComPtr<IMFAttributes> attributes;
+     hr = MFCreateAttributes(&attributes, 1);
+--- a/media/gpu/gpu_video_encode_accelerator_factory.cc
++++ b/media/gpu/gpu_video_encode_accelerator_factory.cc
+@@ -20,6 +20,7 @@
+ #include "base/no_destructor.h"
+ #include "base/task/sequenced_task_runner.h"
+ #include "build/build_config.h"
++#include "gpu/config/gpu_adapter_filter.h"
+ #include "gpu/config/gpu_driver_bug_workarounds.h"
+ #include "gpu/config/gpu_preferences.h"
+ #include "media/base/decoder.h"
+@@ -122,6 +123,12 @@
+     LOG(ERROR) << "Failed to enum adapter by LUID";
+     return nullptr;
+   }
++  DXGI_ADAPTER_DESC adapter_desc;
++  if (SUCCEEDED(adapter->GetDesc(&adapter_desc)) &&
++      gpu::IsGpuAdapterBlocked(adapter_desc.VendorId, adapter_desc.DeviceId,
++                               "the video encoder")) {
++    return nullptr;
++  }
+   return adapter;
+ }
+ 
+--- a/media/gpu/vaapi/vaapi_wrapper.cc
++++ b/media/gpu/vaapi/vaapi_wrapper.cc
+@@ -51,6 +51,7 @@
+ #include "base/types/pass_key.h"
+ #include "base/version.h"
+ #include "build/build_config.h"
++#include "gpu/config/gpu_adapter_filter.h"
+ #include "gpu/config/gpu_info.h"
+ #include "media/base/format_utils.h"
+ #include "media/base/limits.h"
+@@ -1671,6 +1672,11 @@
+     if (!(device->available_nodes & (1u << DRM_NODE_RENDER))) {
+       continue;
+     }
++    // Skip devices on --gpu-adapter-blocklist.
++    if (gpu::IsGpuAdapterBlocked(device->deviceinfo.pci->vendor_id,
++                                 device->deviceinfo.pci->device_id, "VA-API")) {
++      continue;
++    }
+     // If active gpu is specified, only check that device.
+     if (gpu_info) {
+       if (device->deviceinfo.pci->vendor_id !=
+--- a/services/webnn/ort/environment.cc
++++ b/services/webnn/ort/environment.cc
+@@ -22,6 +22,7 @@
+ #include "base/task/task_traits.h"
+ #include "base/task/thread_pool.h"
+ #include "base/version.h"
++#include "gpu/config/gpu_adapter_filter.h"
+ #include "services/webnn/ort/logging.h"
+ #include "services/webnn/ort/ort_data_type.h"
+ #include "services/webnn/ort/ort_session_options.h"
+@@ -177,8 +178,17 @@
+ 
+   auto first_device = std::ranges::find_if(
+       sorted_devices, [ort_api, device_type](const OrtEpDevice* device) {
+-        return ort_api->HardwareDevice_Type(ort_api->EpDevice_Device(device)) ==
+-               device_type;
++        const OrtHardwareDevice* hardware_device =
++            ort_api->EpDevice_Device(device);
++        if (ort_api->HardwareDevice_Type(hardware_device) != device_type) {
++          return false;
++        }
++        // A GPU or NPU on --gpu-adapter-blocklist is never selected; the
++        // callers then fall back the same way as when there is none.
++        return device_type == OrtHardwareDeviceType_CPU ||
++               !gpu::IsGpuAdapterBlocked(
++                   ort_api->HardwareDevice_VendorId(hardware_device),
++                   ort_api->HardwareDevice_DeviceId(hardware_device), "WebNN");
+       });
+ 
+   if (first_device != sorted_devices.end()) {
+--- a/device/vr/windows/d3d11_device_helpers.cc
++++ b/device/vr/windows/d3d11_device_helpers.cc
+@@ -11,6 +11,7 @@
+ #include <iterator>
+ 
+ #include "base/check.h"
++#include "gpu/config/gpu_adapter_filter.h"
+ 
+ namespace vr {
+ 
+@@ -21,6 +22,14 @@
+   bool success = SUCCEEDED(CreateDXGIFactory1(IID_PPV_ARGS(&dxgi_factory)));
+   DCHECK(success);
+   for (int i = 0; SUCCEEDED(dxgi_factory->EnumAdapters(i, adapter)); ++i) {
++    DXGI_ADAPTER_DESC adapter_desc;
++    if (SUCCEEDED((*adapter)->GetDesc(&adapter_desc)) &&
++        gpu::IsGpuAdapterBlocked(adapter_desc.VendorId, adapter_desc.DeviceId,
++                                 "WebXR")) {
++      (*adapter)->Release();
++      *adapter = nullptr;
++      continue;
++    }
+     D3D_FEATURE_LEVEL feature_levels[] = {D3D_FEATURE_LEVEL_11_1};
+     UINT flags = 0;
+     D3D_FEATURE_LEVEL feature_level_out = D3D_FEATURE_LEVEL_11_1;
+--- a/device/vr/windows/d3d11_texture_helper.cc
++++ b/device/vr/windows/d3d11_texture_helper.cc
+@@ -9,6 +9,7 @@
+ #include "base/trace_event/common/trace_event_common.h"
+ #include "base/trace_event/trace_event.h"
+ #include "components/viz/common/gpu/context_provider.h"
++#include "gpu/config/gpu_adapter_filter.h"
+ #include "gpu/command_buffer/client/client_shared_image.h"
+ #include "gpu/command_buffer/client/gles2_interface.h"
+ #include "gpu/command_buffer/common/constants.h"
+@@ -759,6 +760,12 @@
+   if (!adapter) {
+     return false;
+   }
++  DXGI_ADAPTER_DESC adapter_desc;
++  if (SUCCEEDED(adapter->GetDesc(&adapter_desc)) &&
++      gpu::IsGpuAdapterBlocked(adapter_desc.VendorId, adapter_desc.DeviceId,
++                               "WebXR")) {
++    return false;
++  }
+ 
+   Microsoft::WRL::ComPtr<ID3D11Device> d3d11_device;
+   HRESULT hr = D3D11CreateDevice(
+--- a/ui/ozone/platform/wayland/common/drm_render_node_path_finder.cc
++++ b/ui/ozone/platform/wayland/common/drm_render_node_path_finder.cc
+@@ -24,6 +24,7 @@
+ #include "base/logging.h"
+ #include "base/numerics/safe_conversions.h"
+ #include "base/trace_event/trace_event.h"
++#include "gpu/config/gpu_adapter_filter.h"
+ #include "ui/gfx/linux/scoped_gbm_device.h"  // nogncheck
+ #include "ui/ozone/public/ozone_switches.h"
+ 
+@@ -114,6 +115,14 @@
+       continue;
+     }
+ 
++    // Skip devices on --gpu-adapter-blocklist before the node is opened.
++    if (device->bustype == DRM_BUS_PCI &&
++        gpu::IsGpuAdapterBlocked(device->deviceinfo.pci->vendor_id,
++                                 device->deviceinfo.pci->device_id,
++                                 "the Wayland render node probe")) {
++      continue;
++    }
++
+     base::ScopedFD drm_fd(open(path->value().c_str(), O_RDWR));
+     if (!drm_fd.is_valid()) {
+       continue;

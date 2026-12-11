@@ -1,0 +1,374 @@
+# Builds ungoogled-chromium with this repository's patches, using upstream's own
+# packaging at a pinned commit. The job chain is upstream's: a job stops ninja
+# before GitHub's six-hour limit and hands the build tree to the next one.
+#
+# Started by hand (Actions > Run workflow) or by pushing a branch named
+# build/linux/<anything>: the workflow file of the pushed commit is the one that runs,
+# so a change can be built before it is merged.
+name: build-linux
+on:
+  workflow_dispatch:
+    inputs:
+      groups:
+        description: 'Patch groups, comma-separated (empty: groups.txt)'
+        required: false
+        default: ''
+  push:
+    branches:
+      - 'build/linux/**'
+
+permissions:
+  contents: read
+
+# One build per ref at a time; a second one waits, it never cancels the first.
+concurrency:
+  group: build-linux-${{ github.ref }}
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  # empty for a push: groups.txt of the pushed commit decides
+  UCB_GROUPS: ${{ inputs.groups }}
+  ARCH: x86_64
+  # ungoogled-chromium-portablelinux 158.0.8127.107-1
+  UPSTREAM_SHA: f3ab338b327424bff81c5dcdfb228188a1f9ae8d
+  # its ungoogled-chromium submodule (158.0.8127.107-1)
+  UNGOOGLED_SHA: 643d2e496b5d3ba60edac287e2fd9a04c8d08dbf
+
+jobs:
+  prep:
+    name: Prepare resources
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out upstream's packaging at the pinned commit
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          repository: ungoogled-software/ungoogled-chromium-portablelinux
+          ref: ${{ env.UPSTREAM_SHA }}
+          submodules: true
+      - name: Check out this repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          path: _ours
+      - name: Add our patches
+        shell: bash
+        run: |
+          test "$(git -C ungoogled-chromium rev-parse HEAD)" = "$UNGOOGLED_SHA"
+          python3 _ours/scripts/inject.py linux . "$UCB_GROUPS"
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+      - name: Build and cache Docker image
+        uses: docker/build-push-action@ca052bb54ab0790a636c9b5f226502c73d547a25 # v5
+        with:
+          context: ./docker
+          file: ./docker/build.Dockerfile
+          tags: chromium-builder:trixie-slim
+          outputs: type=docker,dest=/tmp/chromium-builder.tar
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      - name: Upload Docker image
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: docker-image-${{ env.ARCH }}
+          path: /tmp/chromium-builder.tar
+          retention-days: 1
+      - name: Prepare build tree
+        uses: ./.github/actions/build
+        with:
+          prepare-only: true
+          use-existing-image: true
+
+  build_part_01:
+    runs-on: ubuntu-latest
+    needs: prep
+    outputs:
+      status: ${{ steps.build.outputs.status }}
+    steps:
+      - name: Check out upstream's packaging at the pinned commit
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          repository: ungoogled-software/ungoogled-chromium-portablelinux
+          ref: ${{ env.UPSTREAM_SHA }}
+          submodules: true
+      - name: Check out this repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          path: _ours
+      - name: Add our patches
+        shell: bash
+        run: |
+          test "$(git -C ungoogled-chromium rev-parse HEAD)" = "$UNGOOGLED_SHA"
+          python3 _ours/scripts/inject.py linux . "$UCB_GROUPS"
+      - uses: ./.github/actions/build
+        id: build
+        with:
+          use-existing-image: true
+
+  build_part_02:
+    runs-on: ubuntu-latest
+    needs: build_part_01
+    if: needs.build_part_01.outputs.status == 'running'
+    outputs:
+      status: ${{ steps.build.outputs.status }}
+    steps:
+      - name: Check out upstream's packaging at the pinned commit
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          repository: ungoogled-software/ungoogled-chromium-portablelinux
+          ref: ${{ env.UPSTREAM_SHA }}
+          submodules: true
+      - name: Check out this repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          path: _ours
+      - name: Add our patches
+        shell: bash
+        run: |
+          test "$(git -C ungoogled-chromium rev-parse HEAD)" = "$UNGOOGLED_SHA"
+          python3 _ours/scripts/inject.py linux . "$UCB_GROUPS"
+      - uses: ./.github/actions/build
+        id: build
+        with:
+          use-existing-image: true
+
+  build_part_03:
+    runs-on: ubuntu-latest
+    needs: build_part_02
+    if: needs.build_part_02.outputs.status == 'running'
+    outputs:
+      status: ${{ steps.build.outputs.status }}
+    steps:
+      - name: Check out upstream's packaging at the pinned commit
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          repository: ungoogled-software/ungoogled-chromium-portablelinux
+          ref: ${{ env.UPSTREAM_SHA }}
+          submodules: true
+      - name: Check out this repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          path: _ours
+      - name: Add our patches
+        shell: bash
+        run: |
+          test "$(git -C ungoogled-chromium rev-parse HEAD)" = "$UNGOOGLED_SHA"
+          python3 _ours/scripts/inject.py linux . "$UCB_GROUPS"
+      - uses: ./.github/actions/build
+        id: build
+        with:
+          use-existing-image: true
+
+  build_part_04:
+    runs-on: ubuntu-latest
+    needs: build_part_03
+    if: needs.build_part_03.outputs.status == 'running'
+    outputs:
+      status: ${{ steps.build.outputs.status }}
+    steps:
+      - name: Check out upstream's packaging at the pinned commit
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          repository: ungoogled-software/ungoogled-chromium-portablelinux
+          ref: ${{ env.UPSTREAM_SHA }}
+          submodules: true
+      - name: Check out this repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          path: _ours
+      - name: Add our patches
+        shell: bash
+        run: |
+          test "$(git -C ungoogled-chromium rev-parse HEAD)" = "$UNGOOGLED_SHA"
+          python3 _ours/scripts/inject.py linux . "$UCB_GROUPS"
+      - uses: ./.github/actions/build
+        id: build
+        with:
+          use-existing-image: true
+
+  build_part_05:
+    runs-on: ubuntu-latest
+    needs: build_part_04
+    if: needs.build_part_04.outputs.status == 'running'
+    outputs:
+      status: ${{ steps.build.outputs.status }}
+    steps:
+      - name: Check out upstream's packaging at the pinned commit
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          repository: ungoogled-software/ungoogled-chromium-portablelinux
+          ref: ${{ env.UPSTREAM_SHA }}
+          submodules: true
+      - name: Check out this repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          path: _ours
+      - name: Add our patches
+        shell: bash
+        run: |
+          test "$(git -C ungoogled-chromium rev-parse HEAD)" = "$UNGOOGLED_SHA"
+          python3 _ours/scripts/inject.py linux . "$UCB_GROUPS"
+      - uses: ./.github/actions/build
+        id: build
+        with:
+          use-existing-image: true
+
+  build_part_06:
+    runs-on: ubuntu-latest
+    needs: build_part_05
+    if: needs.build_part_05.outputs.status == 'running'
+    outputs:
+      status: ${{ steps.build.outputs.status }}
+    steps:
+      - name: Check out upstream's packaging at the pinned commit
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          repository: ungoogled-software/ungoogled-chromium-portablelinux
+          ref: ${{ env.UPSTREAM_SHA }}
+          submodules: true
+      - name: Check out this repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          path: _ours
+      - name: Add our patches
+        shell: bash
+        run: |
+          test "$(git -C ungoogled-chromium rev-parse HEAD)" = "$UNGOOGLED_SHA"
+          python3 _ours/scripts/inject.py linux . "$UCB_GROUPS"
+      - uses: ./.github/actions/build
+        id: build
+        with:
+          use-existing-image: true
+
+  build_part_07:
+    runs-on: ubuntu-latest
+    needs: build_part_06
+    if: needs.build_part_06.outputs.status == 'running'
+    outputs:
+      status: ${{ steps.build.outputs.status }}
+    steps:
+      - name: Check out upstream's packaging at the pinned commit
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          repository: ungoogled-software/ungoogled-chromium-portablelinux
+          ref: ${{ env.UPSTREAM_SHA }}
+          submodules: true
+      - name: Check out this repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          path: _ours
+      - name: Add our patches
+        shell: bash
+        run: |
+          test "$(git -C ungoogled-chromium rev-parse HEAD)" = "$UNGOOGLED_SHA"
+          python3 _ours/scripts/inject.py linux . "$UCB_GROUPS"
+      - uses: ./.github/actions/build
+        id: build
+        with:
+          use-existing-image: true
+
+  build_part_08:
+    runs-on: ubuntu-latest
+    needs: build_part_07
+    if: needs.build_part_07.outputs.status == 'running'
+    outputs:
+      status: ${{ steps.build.outputs.status }}
+    steps:
+      - name: Check out upstream's packaging at the pinned commit
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          repository: ungoogled-software/ungoogled-chromium-portablelinux
+          ref: ${{ env.UPSTREAM_SHA }}
+          submodules: true
+      - name: Check out this repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          path: _ours
+      - name: Add our patches
+        shell: bash
+        run: |
+          test "$(git -C ungoogled-chromium rev-parse HEAD)" = "$UNGOOGLED_SHA"
+          python3 _ours/scripts/inject.py linux . "$UCB_GROUPS"
+      - uses: ./.github/actions/build
+        id: build
+        with:
+          use-existing-image: true
+
+  build_part_09:
+    runs-on: ubuntu-latest
+    needs: build_part_08
+    if: needs.build_part_08.outputs.status == 'running'
+    outputs:
+      status: ${{ steps.build.outputs.status }}
+    steps:
+      - name: Check out upstream's packaging at the pinned commit
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          repository: ungoogled-software/ungoogled-chromium-portablelinux
+          ref: ${{ env.UPSTREAM_SHA }}
+          submodules: true
+      - name: Check out this repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          path: _ours
+      - name: Add our patches
+        shell: bash
+        run: |
+          test "$(git -C ungoogled-chromium rev-parse HEAD)" = "$UNGOOGLED_SHA"
+          python3 _ours/scripts/inject.py linux . "$UCB_GROUPS"
+      - uses: ./.github/actions/build
+        id: build
+        with:
+          use-existing-image: true
+
+  build_part_10:
+    runs-on: ubuntu-latest
+    needs: build_part_09
+    if: needs.build_part_09.outputs.status == 'running'
+    steps:
+      - name: Check out upstream's packaging at the pinned commit
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          repository: ungoogled-software/ungoogled-chromium-portablelinux
+          ref: ${{ env.UPSTREAM_SHA }}
+          submodules: true
+      - name: Check out this repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          path: _ours
+      - name: Add our patches
+        shell: bash
+        run: |
+          test "$(git -C ungoogled-chromium rev-parse HEAD)" = "$UNGOOGLED_SHA"
+          python3 _ours/scripts/inject.py linux . "$UCB_GROUPS"
+      - uses: ./.github/actions/build
+        id: build
+        with:
+          use-existing-image: true
+          final: true
+
+  package:
+    runs-on: ubuntu-latest
+    needs: build_part_10
+    if: ${{ !cancelled() && !failure() && contains(fromJSON('["success", "skipped"]'), needs.build_part_10.result) }}
+    steps:
+      - name: Check out upstream's packaging at the pinned commit
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          repository: ungoogled-software/ungoogled-chromium-portablelinux
+          ref: ${{ env.UPSTREAM_SHA }}
+          submodules: true
+      - name: Check out this repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          path: _ours
+      - name: Add our patches
+        shell: bash
+        run: |
+          test "$(git -C ungoogled-chromium rev-parse HEAD)" = "$UNGOOGLED_SHA"
+          python3 _ours/scripts/inject.py linux . "$UCB_GROUPS"
+      - name: Fetch appimagetool without GitHub's API
+        run: python3 _ours/scripts/package_fetch.py .
+      - uses: ./.github/actions/package

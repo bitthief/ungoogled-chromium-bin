@@ -1,0 +1,177 @@
+# Feature HoverActivateTab: hovering a tab for hover_delay_ms activates it.
+#
+# From Thorium at e37a4747 (158.0.8127.106): add-flag-for-hover-activate-tab.patch; as distributed by Thorium
+# under BSD-3-Clause.
+
+--- a/chrome/browser/ui/ui_features.cc
++++ b/chrome/browser/ui/ui_features.cc
+@@ -263,6 +263,16 @@
+ BASE_FEATURE(kRightClickToCloseTab,
+              base::FEATURE_DISABLED_BY_DEFAULT);
+ 
++// Enables activating tabs by hovering the mouse over them for a configured
++// duration.
++BASE_FEATURE(kHoverActivateTab,
++             base::FEATURE_DISABLED_BY_DEFAULT);
++BASE_FEATURE_PARAM(int,
++                   kHoverActivateTabDelayMs,
++                   &kHoverActivateTab,
++                   "hover_delay_ms",
++                   500);
++
+ #if BUILDFLAG(IS_WIN)
+ // Enables the UI for Process Isolation in chrome://settings/system.
+ BASE_FEATURE(kProcessIsolationSettings, base::FEATURE_DISABLED_BY_DEFAULT);
+--- a/chrome/browser/ui/ui_features.h
++++ b/chrome/browser/ui/ui_features.h
+@@ -412,6 +412,9 @@
+ // Enables closing tabs with a right click. Shift+right-click opens the menu.
+ BASE_DECLARE_FEATURE(kRightClickToCloseTab);
+ 
++BASE_DECLARE_FEATURE(kHoverActivateTab);
++BASE_DECLARE_FEATURE_PARAM(int, kHoverActivateTabDelayMs);
++
+ BASE_DECLARE_FEATURE(kTabGroupRibbon);
+ bool IsTabGroupRibbonEnabled();
+ 
+--- a/chrome/browser/ui/views/tabs/common/tab_view.cc
++++ b/chrome/browser/ui/views/tabs/common/tab_view.cc
+@@ -763,6 +763,14 @@
+   CHECK(collection_node_);
+   UpdateHoverCard(this, TabSlotController::HoverCardUpdateType::kHover);
+ 
++  if (base::FeatureList::IsEnabled(features::kHoverActivateTab) &&
++      !IsActive()) {
++    hover_activate_timer_.Start(
++        FROM_HERE, base::Milliseconds(features::kHoverActivateTabDelayMs.Get()),
++        base::BindOnce(&TabView::OnHoverActivateTimeout,
++                       weak_ptr_factory_.GetWeakPtr()));
++  }
++
+   // Hover state is handled by the parent if it is split.
+   if (split_) {
+     return;
+@@ -779,12 +787,28 @@
+ void TabView::OnMouseExited(const ui::MouseEvent& event) {
+   CHECK(collection_node_);
+ 
++  hover_activate_timer_.Stop();
++
+   // Hover state is handled by the parent if it is split.
+   if (split_) {
+     return;
+   }
+ 
+   UpdateHovered(false);
++}
++
++void TabView::OnHoverActivateTimeout() {
++  if (!collection_node_ || IsActive() || !IsMouseHovered()) {
++    return;
++  }
++
++  if (auto* controller = collection_node_->GetController()) {
++    controller->SelectTab(
++        GetTabInterface(),
++        TabStripUserGestureDetails(
++            TabStripUserGestureDetails::GestureType::kMouse,
++            base::TimeTicks::Now()));
++  }
+ }
+ 
+ bool TabView::OnMouseDragged(const ui::MouseEvent& event) {
+--- a/chrome/browser/ui/views/tabs/common/tab_view.h
++++ b/chrome/browser/ui/views/tabs/common/tab_view.h
+@@ -12,6 +12,7 @@
+ #include "base/callback_list.h"
+ #include "base/memory/raw_ptr.h"
+ #include "base/scoped_observation.h"
++#include "base/timer/timer.h"
+ #include "chrome/browser/ui/tabs/tab_data.h"
+ #include "chrome/browser/ui/tabs/tab_style.h"
+ #include "chrome/browser/ui/tabs/vertical_tab_strip_state_controller.h"
+@@ -191,6 +192,9 @@
+   void CloseButtonPressed(const ui::Event& event);
+   void RecordMousePressedInTab();
+ 
++  // Called when the hover-to-activate timer expires.
++  void OnHoverActivateTimeout();
++
+   void UpdateHoverCard(HoverCardAnchorTarget* target,
+                        int hover_card_update_type);
+ 
+@@ -250,6 +254,9 @@
+   // enabled and the gesture should not open the tab context menu.
+   bool suppress_context_menu_ = false;
+ 
++  // Timer for activating this tab after the mouse hovers over it.
++  base::OneShotTimer hover_activate_timer_;
++
+   std::unique_ptr<GlowHoverController> hover_controller_;
+   float hover_opacity_min_;
+   float hover_opacity_max_;
+--- a/chrome/browser/ui/views/tabs/tab.cc
++++ b/chrome/browser/ui/views/tabs/tab.cc
+@@ -903,14 +903,32 @@
+ 
+ void Tab::OnMouseEntered(const ui::MouseEvent& event) {
+   MaybeUpdateHoverStatus(event);
++
++  if (base::FeatureList::IsEnabled(features::kHoverActivateTab) &&
++      !IsActive()) {
++    hover_activate_timer_.Start(
++        FROM_HERE, base::Milliseconds(features::kHoverActivateTabDelayMs.Get()),
++        base::BindOnce(&Tab::OnHoverActivateTimeout,
++                       weak_ptr_factory_.GetWeakPtr()));
++  }
+ }
+ 
+ void Tab::OnMouseExited(const ui::MouseEvent& event) {
++  hover_activate_timer_.Stop();
++
+   if (!mouse_hovered_) {
+     return;
+   }
+   mouse_hovered_ = false;
+   controller_->HideHover(this, TabStyle::HideHoverStyle::kGradual);
++}
++
++void Tab::OnHoverActivateTimeout() {
++  if (!IsActive() && mouse_hovered_) {
++    ui::MouseEvent synthetic_event(ui::EventType::kMouseMoved, gfx::Point(),
++                                   gfx::Point(), base::TimeTicks::Now(), 0, 0);
++    controller_->SelectTab(this, synthetic_event);
++  }
+ }
+ 
+ void Tab::OnGestureEvent(ui::GestureEvent* event) {
+--- a/chrome/browser/ui/views/tabs/tab.h
++++ b/chrome/browser/ui/views/tabs/tab.h
+@@ -11,6 +11,7 @@
+ 
+ #include "base/gtest_prod_util.h"
+ #include "base/memory/raw_ptr.h"
++#include "base/timer/timer.h"
+ #include "chrome/browser/ui/tabs/tab_data.h"
+ #include "chrome/browser/ui/tabs/tab_enums.h"
+ #include "chrome/browser/ui/views/tabs/hovercard/hover_card_anchor_target.h"
+@@ -292,6 +293,9 @@
+   // events are disabled because of touch input, this is a no-op.
+   void MaybeUpdateHoverStatus(const ui::MouseEvent& event);
+ 
++  // Called when the hover-to-activate timer expires.
++  void OnHoverActivateTimeout();
++
+   void CloseButtonPressed(const ui::Event& event);
+ 
+   void OnTabDataChanged(TabChangeType tab_change_type,
+@@ -366,6 +370,9 @@
+   // enabled and the gesture should not open the tab context menu.
+   bool suppress_context_menu_ = false;
+ 
++  // Timer for activating this tab after the mouse hovers over it.
++  base::OneShotTimer hover_activate_timer_;
++
+   std::unique_ptr<TabCloseButtonObserver> tab_close_button_observer_;
+ 
+   std::unique_ptr<tabs::TabDataObserver> tab_data_observer_;

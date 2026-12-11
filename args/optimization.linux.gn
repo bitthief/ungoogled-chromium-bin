@@ -1,0 +1,5 @@
+# Tuning (scheduling, not instruction set) for AMD Zen 3. Linux only: with
+# -mtune=znver3 the Windows link fails in base ("Missing .seh_endepilogue in
+# logging::GetVlogLevelHelper", Chromium 158's clang; build-windows runs
+# 47382806832 and 47396145452).
+ucb_x86_mtune="znver3"

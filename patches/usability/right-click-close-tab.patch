@@ -1,0 +1,269 @@
+# Feature RightClickToCloseTab: a right click closes the tab, Shift+right click
+# keeps the context menu.
+#
+# From Thorium at e37a4747 (158.0.8127.106): add-flag-for-right-click-close-tab.patch; as distributed by Thorium
+# under BSD-3-Clause.
+
+--- a/chrome/browser/ui/ui_features.cc
++++ b/chrome/browser/ui/ui_features.cc
+@@ -258,6 +258,11 @@
+                    "mode",
+                    "foreground");
+ 
++// Enables closing tabs with a right click. Shift+right-click keeps the tab
++// context menu available.
++BASE_FEATURE(kRightClickToCloseTab,
++             base::FEATURE_DISABLED_BY_DEFAULT);
++
+ #if BUILDFLAG(IS_WIN)
+ // Enables the UI for Process Isolation in chrome://settings/system.
+ BASE_FEATURE(kProcessIsolationSettings, base::FEATURE_DISABLED_BY_DEFAULT);
+--- a/chrome/browser/ui/ui_features.h
++++ b/chrome/browser/ui/ui_features.h
+@@ -409,6 +409,9 @@
+ BASE_DECLARE_FEATURE(kOpenOmniboxUrlInNewTab);
+ BASE_DECLARE_FEATURE_PARAM(std::string, kOpenOmniboxUrlInNewTabMode);
+ 
++// Enables closing tabs with a right click. Shift+right-click opens the menu.
++BASE_DECLARE_FEATURE(kRightClickToCloseTab);
++
+ BASE_DECLARE_FEATURE(kTabGroupRibbon);
+ bool IsTabGroupRibbonEnabled();
+ 
+--- a/chrome/browser/ui/views/tabs/common/tab_view.cc
++++ b/chrome/browser/ui/views/tabs/common/tab_view.cc
+@@ -8,10 +8,13 @@
+ #include <string>
+ 
+ #include "base/command_line.h"
++#include "base/feature_list.h"
++#include "base/functional/bind.h"
+ #include "base/functional/callback_helpers.h"
+ #include "base/metrics/histogram_functions.h"
+ #include "base/metrics/user_metrics.h"
+ #include "base/metrics/user_metrics_action.h"
++#include "base/task/sequenced_task_runner.h"
+ #include "base/time/time.h"
+ #include "chrome/browser/dictation/dictation_keyed_service.h"
+ #include "chrome/browser/glic/browser_ui/tab_underline_controller.h"
+@@ -619,8 +622,17 @@
+ 
+   auto* controller = collection_node_->GetController();
+   shift_pressed_on_mouse_down_ = event.IsShiftDown();
++  suppress_context_menu_ = false;
+   RecordMousePressedInTab();
+   UpdateHoverCard(nullptr, TabSlotController::HoverCardUpdateType::kEvent);
++
++  // Right-click closes the tab when enabled. Shift+right-click keeps the
++  // normal tab context menu, and touch-generated right-clicks keep drag support.
++  if (event.IsOnlyRightMouseButton() &&
++      base::FeatureList::IsEnabled(features::kRightClickToCloseTab) &&
++      !event.IsShiftDown() && !(event.flags() & ui::EF_FROM_TOUCH)) {
++    suppress_context_menu_ = true;
++  }
+ 
+   // Capture the selection model before selection changes.
+   const ui::ListSelectionModel original_selection_model =
+@@ -670,6 +682,36 @@
+ 
+   auto* controller = collection_node_->GetController();
+   base::WeakPtr<TabView> self = weak_ptr_factory_.GetWeakPtr();
++  if (event.IsOnlyRightMouseButton() &&
++      base::FeatureList::IsEnabled(features::kRightClickToCloseTab) &&
++      suppress_context_menu_ && HitTestPoint(event.location())) {
++    base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
++        FROM_HERE,
++        base::BindOnce(
++            [](base::WeakPtr<TabView> tab) {
++              if (tab && tab->collection_node_) {
++                if (auto* controller = tab->collection_node_->GetController()) {
++                  controller->CloseTab(tab->GetTabInterface(),
++                                       CloseTabSource::kFromMouse);
++                }
++              }
++            },
++            weak_ptr_factory_.GetWeakPtr()));
++
++    // Keep suppress_context_menu_ set so the context menu hook ignores the
++    // matching release event.
++    shift_pressed_on_mouse_down_ = false;
++    controller->GetDragHandler().EndDrag(EndDragReason::kCancel);
++    return;
++  }
++
++  if (event.IsOnlyRightMouseButton()) {
++    shift_pressed_on_mouse_down_ = false;
++    suppress_context_menu_ = false;
++    controller->GetDragHandler().EndDrag(EndDragReason::kCancel);
++    return;
++  }
++
+   if (event.IsOnlyMiddleMouseButton() ||
+       (event.IsOnlyLeftMouseButton() && event.GetClickCount() == 2 &&
+        base::CommandLine::ForCurrentProcess()->HasSwitch(
+@@ -690,6 +732,16 @@
+     return;
+   }
+   shift_pressed_on_mouse_down_ = false;
++  suppress_context_menu_ = false;
++}
++
++void TabView::OnMouseCaptureLost() {
++  if (collection_node_) {
++    collection_node_->GetController()->GetDragHandler().EndDrag(
++        EndDragReason::kCancel);
++  }
++  shift_pressed_on_mouse_down_ = false;
++  suppress_context_menu_ = false;
+ }
+ 
+ void TabView::OnMouseMoved(const ui::MouseEvent& event) {
+@@ -1019,6 +1071,9 @@
+     views::View* source,
+     const gfx::Point& point,
+     ui::mojom::MenuSourceType source_type) {
++  if (suppress_context_menu_) {
++    return;
++  }
+   if (collection_node_) {
+     if (auto* controller = collection_node_->GetController()) {
+       controller->ShowTabContextMenu(collection_node_, point, source_type);
+--- a/chrome/browser/ui/views/tabs/common/tab_view.h
++++ b/chrome/browser/ui/views/tabs/common/tab_view.h
+@@ -136,6 +136,7 @@
+   bool OnKeyReleased(const ui::KeyEvent& event) override;
+   bool OnMousePressed(const ui::MouseEvent& event) override;
+   void OnMouseReleased(const ui::MouseEvent& event) override;
++  void OnMouseCaptureLost() override;
+   void OnMouseMoved(const ui::MouseEvent& event) override;
+   void OnMouseEntered(const ui::MouseEvent& event) override;
+   void OnMouseExited(const ui::MouseEvent& event) override;
+@@ -245,6 +246,10 @@
+   bool shift_pressed_on_mouse_down_ = false;
+   bool should_fill_background_tab_color_ = false;
+ 
++  // Set between a right-button press and release when right-click-to-close is
++  // enabled and the gesture should not open the tab context menu.
++  bool suppress_context_menu_ = false;
++
+   std::unique_ptr<GlowHoverController> hover_controller_;
+   float hover_opacity_min_;
+   float hover_opacity_max_;
+--- a/chrome/browser/ui/views/tabs/tab.cc
++++ b/chrome/browser/ui/views/tabs/tab.cc
+@@ -13,11 +13,13 @@
+ #include <utility>
+ 
+ #include "base/command_line.h"
++#include "base/feature_list.h"
+ #include "base/functional/bind.h"
+ #include "base/memory/raw_ptr.h"
+ #include "base/metrics/user_metrics.h"
+ #include "base/numerics/safe_conversions.h"
+ #include "base/scoped_observation.h"
++#include "base/task/sequenced_task_runner.h"
+ #include "base/time/time.h"
+ #include "build/build_config.h"
+ #include "cc/paint/paint_flags.h"
+@@ -737,9 +739,20 @@
+ 
+ bool Tab::OnMousePressed(const ui::MouseEvent& event) {
+   shift_pressed_on_mouse_down_ = event.IsShiftDown();
++  suppress_context_menu_ = false;
+   controller_->UpdateHoverCard(nullptr,
+                                TabSlotController::HoverCardUpdateType::kEvent);
+   controller_->OnMouseEventInTab(this, event);
++
++  // Right-click closes the tab when enabled. Shift+right-click keeps the
++  // normal tab context menu, and touch-generated right-clicks keep drag support.
++  if (event.IsOnlyRightMouseButton() &&
++      base::FeatureList::IsEnabled(features::kRightClickToCloseTab) &&
++      !event.IsShiftDown() && !(event.flags() & ui::EF_FROM_TOUCH)) {
++    // Suppress the context menu on release; close only after confirming the
++    // pointer is still over this tab.
++    suppress_context_menu_ = true;
++  }
+ 
+   // Allow a right click from touch to drag, which corresponds to a long click.
+   if (event.IsOnlyLeftMouseButton() ||
+@@ -797,6 +810,35 @@
+   // do anything else except drop the tab where it is.
+   if (controller_->EndDrag(EndDragReason::kComplete)) {
+     shift_pressed_on_mouse_down_ = false;
++    suppress_context_menu_ = false;
++    return;
++  }
++
++  // Close on right-click release if the press opted out of the context menu.
++  // Posting avoids reentrancy hazards with platform menu/mouse handling.
++  if (event.IsOnlyRightMouseButton() &&
++      base::FeatureList::IsEnabled(features::kRightClickToCloseTab) &&
++      suppress_context_menu_ && HitTestPoint(event.location()) && !closing()) {
++    base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
++        FROM_HERE,
++        base::BindOnce(
++            [](base::WeakPtr<Tab> tab) {
++              if (tab && !tab->closing()) {
++                tab->controller()->CloseTab(tab.get(),
++                                           CloseTabSource::kFromMouse);
++              }
++            },
++            weak_ptr_factory_.GetWeakPtr()));
++
++    // Keep suppress_context_menu_ set so the context menu controller ignores
++    // the matching release event.
++    shift_pressed_on_mouse_down_ = false;
++    return;
++  }
++
++  if (event.IsOnlyRightMouseButton()) {
++    shift_pressed_on_mouse_down_ = false;
++    suppress_context_menu_ = false;
+     return;
+   }
+ 
+@@ -839,6 +881,9 @@
+ 
+ void Tab::OnMouseCaptureLost() {
+   controller_->EndDrag(EndDragReason::kCaptureLost);
++  // Reset mouse state when capture is lost to prevent stale menu suppression.
++  shift_pressed_on_mouse_down_ = false;
++  suppress_context_menu_ = false;
+ }
+ 
+ void Tab::OnMouseMoved(const ui::MouseEvent& event) {
+--- a/chrome/browser/ui/views/tabs/tab.h
++++ b/chrome/browser/ui/views/tabs/tab.h
+@@ -185,6 +185,9 @@
+ 
+   bool mouse_hovered() const { return mouse_hovered_; }
+ 
++  // Returns true when the context menu should be skipped for this gesture.
++  bool ShouldSuppressContextMenu() const { return suppress_context_menu_; }
++
+   void ShowHover(TabStyle::ShowHoverStyle style);
+   void HideHover(TabStyle::HideHoverStyle style);
+ 
+@@ -359,6 +362,10 @@
+   bool shift_pressed_on_mouse_down_ = false;
+   bool should_fill_background_tab_color_ = false;
+ 
++  // Set between a right-button press and release when right-click-to-close is
++  // enabled and the gesture should not open the tab context menu.
++  bool suppress_context_menu_ = false;
++
+   std::unique_ptr<TabCloseButtonObserver> tab_close_button_observer_;
+ 
+   std::unique_ptr<tabs::TabDataObserver> tab_data_observer_;
+--- a/chrome/browser/ui/views/tabs/tab_strip.cc
++++ b/chrome/browser/ui/views/tabs/tab_strip.cc
+@@ -2298,6 +2298,9 @@
+   if (tab->closing()) {
+     return;
+   }
++  if (tab->ShouldSuppressContextMenu()) {
++    return;
++  }
+   parent_->ShowContextMenuForTab(tab, point, source_type);
+ }
+ 

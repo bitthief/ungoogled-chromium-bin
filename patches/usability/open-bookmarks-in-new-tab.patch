@@ -1,0 +1,67 @@
+# Feature OpenBookmarksInNewTab: a click on a bookmark opens it in a new tab.
+#
+# From Thorium at e37a4747 (158.0.8127.106): add-flag-for-open-bookmarks-in-new-tab.patch; as distributed by Thorium
+# under BSD-3-Clause.
+
+--- a/chrome/browser/ui/bookmarks/bookmark_utils_desktop.cc
++++ b/chrome/browser/ui/bookmarks/bookmark_utils_desktop.cc
+@@ -8,6 +8,7 @@
+ #include <numeric>
+ 
+ #include "base/containers/flat_set.h"
++#include "base/feature_list.h"
+ #include "base/functional/bind.h"
+ #include "base/functional/callback.h"
+ #include "base/memory/raw_ptr.h"
+@@ -380,6 +381,20 @@
+     bookmarks::OpenAllBookmarksContext context,
+     std::optional<page_load_metrics::NavigationInitiator> navigation_initiator,
+     std::optional<BookmarkLaunchAction> launch_action) {
++  // Convert single-bookmark left clicks from current-tab navigation to a new
++  // foreground/background tab when the feature is enabled. Folder opens and
++  // explicit dispositions such as middle-click are left unchanged.
++  if (base::FeatureList::IsEnabled(features::kOpenBookmarksInNewTab) &&
++      initial_disposition == WindowOpenDisposition::kCurrentTab &&
++      nodes.size() == 1 && nodes[0]->is_url()) {
++    const std::string mode = features::kOpenBookmarksInNewTabMode.Get();
++    if (mode == "background") {
++      initial_disposition = WindowOpenDisposition::kNewBackgroundTab;
++    } else {
++      initial_disposition = WindowOpenDisposition::kNewForegroundTab;
++    }
++  }
++
+   std::vector<UrlAndId> url_and_ids = GetURLsToOpen(
+       nodes, initial_disposition == WindowOpenDisposition::kOffTheRecord);
+ 
+--- a/chrome/browser/ui/ui_features.cc
++++ b/chrome/browser/ui/ui_features.cc
+@@ -273,6 +273,16 @@
+                    "hover_delay_ms",
+                    500);
+ 
++// When enabled, single bookmark clicks open in a new tab instead of the current
++// tab.
++BASE_FEATURE(kOpenBookmarksInNewTab,
++             base::FEATURE_DISABLED_BY_DEFAULT);
++BASE_FEATURE_PARAM(std::string,
++                   kOpenBookmarksInNewTabMode,
++                   &kOpenBookmarksInNewTab,
++                   "mode",
++                   "foreground");
++
+ #if BUILDFLAG(IS_WIN)
+ // Enables the UI for Process Isolation in chrome://settings/system.
+ BASE_FEATURE(kProcessIsolationSettings, base::FEATURE_DISABLED_BY_DEFAULT);
+--- a/chrome/browser/ui/ui_features.h
++++ b/chrome/browser/ui/ui_features.h
+@@ -415,6 +415,9 @@
+ BASE_DECLARE_FEATURE(kHoverActivateTab);
+ BASE_DECLARE_FEATURE_PARAM(int, kHoverActivateTabDelayMs);
+ 
++BASE_DECLARE_FEATURE(kOpenBookmarksInNewTab);
++BASE_DECLARE_FEATURE_PARAM(std::string, kOpenBookmarksInNewTabMode);
++
+ BASE_DECLARE_FEATURE(kTabGroupRibbon);
+ bool IsTabGroupRibbonEnabled();
+ 
