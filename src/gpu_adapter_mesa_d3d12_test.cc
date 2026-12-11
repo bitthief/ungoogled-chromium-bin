@@ -4,6 +4,10 @@
 //
 // Standalone test of gpu_adapter_mesa_d3d12.h; no test framework:
 //   g++ -std=c++20 -Wall -Wextra -Werror -o t gpu_adapter_mesa_d3d12_test.cc && ./t
+// Under clang's CFI and whole-program vtables, as an official Chromium build:
+//   clang++ -std=c++20 -O2 -flto -fvisibility=hidden -fwhole-program-vtables
+//     -fsanitize=cfi-icall,cfi-vcall,cfi-nvcall -fno-sanitize-trap=all
+//     -fuse-ld=lld -o t gpu_adapter_mesa_d3d12_test.cc && ./t   (one line)
 // With an argument it prints this machine's DXCore adapters and what a list
 // would do: ./t list   or   ./t 10de:*
 
@@ -32,6 +36,7 @@ using gpu_adapter_mesa_d3d12::EnumerateAdapters;
 using gpu_adapter_mesa_d3d12::kNoAdapter;
 using gpu_adapter_mesa_d3d12::PredictMesaChoice;
 using gpu_adapter_mesa_d3d12::Printable;
+using gpu_adapter_mesa_d3d12::SetEnvironmentFor;
 
 Adapter Make(uint32_t vendor, uint32_t device, bool integrated, const char* name) {
   Adapter adapter;
@@ -157,7 +162,40 @@ int PrintMachine(const char* list) {
   return 0;
 }
 
-}  // namespace
+void TestEmptyDescription() {
+  // An adapter whose description could not be read: Mesa skips it for a name,
+  // so an empty name takes the first readable one.
+  std::vector<Adapter> v = {{0x10de, 0x249c, false, ""},
+                            {0x1002, 0x1638, true, "AMD Radeon(TM) Graphics"}};
+  EXPECT(PredictMesaChoice(v, "") == 1);
+  EXPECT(PredictMesaChoice(v, "NVIDIA") == 1);  // no readable match: integrated
+}
+
+void TestSetEnvironmentFor() {
+  unsetenv("MESA_D3D12_DEFAULT_ADAPTER_NAME");
+  unsetenv("GALLIUM_DRIVER");
+  unsetenv("LIBGL_ALWAYS_SOFTWARE");
+  Decision d;
+  SetEnvironmentFor(d);
+  EXPECT(getenv("MESA_D3D12_DEFAULT_ADAPTER_NAME") == nullptr);
+  EXPECT(getenv("GALLIUM_DRIVER") == nullptr);
+  d.action = Decision::Action::kSelect;
+  d.adapter_name = "NVIDIA GeForce RTX 3080 Laptop GPU";
+  SetEnvironmentFor(d);
+  const char* name = getenv("MESA_D3D12_DEFAULT_ADAPTER_NAME");
+  EXPECT(name && std::string(name) == d.adapter_name);
+  EXPECT(getenv("GALLIUM_DRIVER") == nullptr);
+  unsetenv("MESA_D3D12_DEFAULT_ADAPTER_NAME");
+  d.action = Decision::Action::kSoftware;
+  SetEnvironmentFor(d);
+  const char* driver = getenv("GALLIUM_DRIVER");
+  const char* software = getenv("LIBGL_ALWAYS_SOFTWARE");
+  EXPECT(driver && std::string(driver) == "llvmpipe");
+  EXPECT(software && std::string(software) == "1");
+  EXPECT(getenv("MESA_D3D12_DEFAULT_ADAPTER_NAME") == nullptr);
+  unsetenv("GALLIUM_DRIVER");
+  unsetenv("LIBGL_ALWAYS_SOFTWARE");
+}
 
 void TestPrintable() {
   EXPECT(Printable("NVIDIA GeForce") == "NVIDIA GeForce");
@@ -184,6 +222,8 @@ void TestApplyToEnvironment() {
   EXPECT(getenv("LIBGL_ALWAYS_SOFTWARE") == nullptr);
 }
 
+}  // namespace
+
 int main(int argc, char** argv) {
   if (argc > 1)
     return PrintMachine(argv[1]);
@@ -191,6 +231,8 @@ int main(int argc, char** argv) {
   TestPredict();
   TestDecide();
   TestPrintable();
+  TestEmptyDescription();
+  TestSetEnvironmentFor();
   if (g_failures) {
     fprintf(stderr, "%d failure(s)\n", g_failures);
     return 1;
