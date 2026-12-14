@@ -8,12 +8,18 @@
 # workflow) with that run id. The steps after the download are those of
 # upstream's .github/actions/package, which can only read its own run's artifact.
 name: package-linux
+run-name: package-linux${{ inputs.runner_label && format(' {0}', inputs.runner_label) || '' }}
+# runner=hetzner (a dispatch by the kit's tooling/ci-runner/hcloud-jit-runner, each run the operator's yes) runs every job
+# on a self-hosted runner labelled runner_label, a server made for that one dispatch and deleted after; the label is
+# in the run-name so the tool finds its run. A push, a schedule or a dispatch by hand stays on GitHub's runners. --jobs 1.
 on:
   workflow_dispatch:
     inputs:
       run_id:
         description: the build-linux run whose build tree is packaged
         required: true
+      runner:  { description: "hosted: GitHub's runners; hetzner: the self-hosted runners labelled runner_label", type: choice, options: [hosted, hetzner], required: false, default: hosted }
+      runner_label: { description: "the self-hosted runners' label (hcloud-jit-runner sets it)", required: false, default: "" }
   push:
     branches:
       - 'package/linux/**'
@@ -39,7 +45,7 @@ env:
 
 jobs:
   package:
-    runs-on: ubuntu-latest
+    runs-on: ${{ inputs.runner == 'hetzner' && inputs.runner_label || 'ubuntu-latest' }}
     steps:
       - name: Name the build run
         id: run

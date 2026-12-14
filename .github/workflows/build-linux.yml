@@ -6,6 +6,10 @@
 # build/linux/<anything>: the workflow file of the pushed commit is the one that runs,
 # so a change can be built before it is merged.
 name: build-linux
+run-name: build-linux${{ inputs.runner_label && format(' {0}', inputs.runner_label) || '' }}
+# runner=hetzner (a dispatch by the kit's tooling/ci-runner/hcloud-jit-runner, each run the operator's yes) runs every job
+# on a self-hosted runner labelled runner_label, a server made for that one dispatch and deleted after; the label is
+# in the run-name so the tool finds its run. A push, a schedule or a dispatch by hand stays on GitHub's runners. --jobs 12 (prep, the ten parts, package; a part that is not needed is skipped and its runner left idle).
 on:
   workflow_dispatch:
     inputs:
@@ -13,6 +17,8 @@ on:
         description: 'Patch groups, comma-separated (empty: groups.txt)'
         required: false
         default: ''
+      runner:  { description: "hosted: GitHub's runners; hetzner: the self-hosted runners labelled runner_label", type: choice, options: [hosted, hetzner], required: false, default: hosted }
+      runner_label: { description: "the self-hosted runners' label (hcloud-jit-runner sets it)", required: false, default: "" }
   push:
     branches:
       - 'build/linux/**'
@@ -41,7 +47,7 @@ env:
 jobs:
   prep:
     name: Prepare resources
-    runs-on: ubuntu-latest
+    runs-on: ${{ inputs.runner == 'hetzner' && inputs.runner_label || 'ubuntu-latest' }}
     steps:
       - name: Check out upstream's packaging at the pinned commit
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -82,7 +88,7 @@ jobs:
           use-existing-image: true
 
   build_part_01:
-    runs-on: ubuntu-latest
+    runs-on: ${{ inputs.runner == 'hetzner' && inputs.runner_label || 'ubuntu-latest' }}
     needs: prep
     outputs:
       status: ${{ steps.build.outputs.status }}
@@ -108,7 +114,7 @@ jobs:
           use-existing-image: true
 
   build_part_02:
-    runs-on: ubuntu-latest
+    runs-on: ${{ inputs.runner == 'hetzner' && inputs.runner_label || 'ubuntu-latest' }}
     needs: build_part_01
     if: needs.build_part_01.outputs.status == 'running'
     outputs:
@@ -135,7 +141,7 @@ jobs:
           use-existing-image: true
 
   build_part_03:
-    runs-on: ubuntu-latest
+    runs-on: ${{ inputs.runner == 'hetzner' && inputs.runner_label || 'ubuntu-latest' }}
     needs: build_part_02
     if: needs.build_part_02.outputs.status == 'running'
     outputs:
@@ -162,7 +168,7 @@ jobs:
           use-existing-image: true
 
   build_part_04:
-    runs-on: ubuntu-latest
+    runs-on: ${{ inputs.runner == 'hetzner' && inputs.runner_label || 'ubuntu-latest' }}
     needs: build_part_03
     if: needs.build_part_03.outputs.status == 'running'
     outputs:
@@ -189,7 +195,7 @@ jobs:
           use-existing-image: true
 
   build_part_05:
-    runs-on: ubuntu-latest
+    runs-on: ${{ inputs.runner == 'hetzner' && inputs.runner_label || 'ubuntu-latest' }}
     needs: build_part_04
     if: needs.build_part_04.outputs.status == 'running'
     outputs:
@@ -216,7 +222,7 @@ jobs:
           use-existing-image: true
 
   build_part_06:
-    runs-on: ubuntu-latest
+    runs-on: ${{ inputs.runner == 'hetzner' && inputs.runner_label || 'ubuntu-latest' }}
     needs: build_part_05
     if: needs.build_part_05.outputs.status == 'running'
     outputs:
@@ -243,7 +249,7 @@ jobs:
           use-existing-image: true
 
   build_part_07:
-    runs-on: ubuntu-latest
+    runs-on: ${{ inputs.runner == 'hetzner' && inputs.runner_label || 'ubuntu-latest' }}
     needs: build_part_06
     if: needs.build_part_06.outputs.status == 'running'
     outputs:
@@ -270,7 +276,7 @@ jobs:
           use-existing-image: true
 
   build_part_08:
-    runs-on: ubuntu-latest
+    runs-on: ${{ inputs.runner == 'hetzner' && inputs.runner_label || 'ubuntu-latest' }}
     needs: build_part_07
     if: needs.build_part_07.outputs.status == 'running'
     outputs:
@@ -297,7 +303,7 @@ jobs:
           use-existing-image: true
 
   build_part_09:
-    runs-on: ubuntu-latest
+    runs-on: ${{ inputs.runner == 'hetzner' && inputs.runner_label || 'ubuntu-latest' }}
     needs: build_part_08
     if: needs.build_part_08.outputs.status == 'running'
     outputs:
@@ -324,7 +330,7 @@ jobs:
           use-existing-image: true
 
   build_part_10:
-    runs-on: ubuntu-latest
+    runs-on: ${{ inputs.runner == 'hetzner' && inputs.runner_label || 'ubuntu-latest' }}
     needs: build_part_09
     if: needs.build_part_09.outputs.status == 'running'
     steps:
@@ -350,7 +356,7 @@ jobs:
           final: true
 
   package:
-    runs-on: ubuntu-latest
+    runs-on: ${{ inputs.runner == 'hetzner' && inputs.runner_label || 'ubuntu-latest' }}
     needs: build_part_10
     if: ${{ !cancelled() && !failure() && contains(fromJSON('["success", "skipped"]'), needs.build_part_10.result) }}
     steps:
