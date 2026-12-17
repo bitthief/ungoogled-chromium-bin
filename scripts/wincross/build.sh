@@ -1,0 +1,202 @@
+#!/bin/bash
+# wincross: ungoogled-chromium for Windows x64 cross-built on a Linux (Ubuntu 26.04) server.
+# One recipe with the first cross-build's hand fixes folded in (docs/windows-cross-build.md).
+# Inputs placed beforehand: /w/in/msvc-toolchain-158.tar.zst and /w/in/*.profdata (from ci-cache), /w/in/stock-files.txt
+# (stock ungoogled-chromium's zip listing, path TAB size), /w/in/d3dcompiler_47.dll (a fallback only: Microsoft's
+# redistributable from stock's zip, Authenticode-verified, sha256 pinned below; the SDK's Redist/D3D comes first), optional
+# /dev/shm/sccache.env (SCCACHE_WEBDAV_* lines; RAM only). Each step leaves a stamp in /w/st so a rerun resumes.
+set -euxo pipefail
+V=158.0.8127.107; W=/w; S=$W/src; UW=$W/uw; U=$UW/ungoogled-chromium; IN=$W/in; OUT=$W/out
+UW_COMMIT=1beacf7de96951ea34d370a499b95a21ac31292e; U_COMMIT=643d2e496b5d3ba60edac287e2fd9a04c8d08dbf
+OURS_COMMIT=a29c95a323bff5082dc7674d71b7d6a4a575a11b   # the same as the first build, so its crash offset can be compared
+NODE=24.12.0; TS=7.0.2; ESBUILD=0.28.2; DBGENG=20260319.1511.0; SCCACHE=0.21.0
+SYMBOLS=${SYMBOLS:-1}
+D3DC_SHA256=3e56c1a0867aa04cbca948b3664fcac5d51275865cd044a45a3fd6ce636ee914
+mkdir -p $W/st $W/dl $OUT
+step() { [ -f $W/st/$1 ] && return 1; echo "=== $1 $(date -u +%T)"; return 0; }
+done_() { touch $W/st/$1; }
+export DEBIAN_FRONTEND=noninteractive
+if step pkgs; then
+  apt-get update -q && apt-get install -yq git python3 python3-venv msitools e2fsprogs xz-utils zstd ninja-build gperf bison flex \
+    pkg-config curl ca-certificates p7zip-full unzip build-essential rsync npm golang clang-format clang lld python3-pip >/dev/null
+  npm -g install esbuild@$ESBUILD >/dev/null
+  done_ pkgs; fi
+if step source; then
+  cd $W && curl -fsSLo chromium-$V-lite.tar.xz https://commondatastorage.googleapis.com/chromium-browser-official/chromium-$V-lite.tar.xz
+  curl -fsSLo chromium-$V-lite.tar.xz.hashes https://commondatastorage.googleapis.com/chromium-browser-official/chromium-$V-lite.tar.xz.hashes
+  echo "$(awk '$1=="sha256" {print $2}' chromium-$V-lite.tar.xz.hashes)  chromium-$V-lite.tar.xz" | sha256sum -c
+  rm -rf $S && mkdir -p $S && tar -C $S --strip-components=1 -xJf chromium-$V-lite.tar.xz
+  done_ source; fi
+if step msvc; then
+  cd $IN && grep -E 'msvc-toolchain-158.tar.zst|\.profdata' TOOLCHAIN.SHA256SUMS | sha256sum -c
+  tar -I zstd -xf $IN/msvc-toolchain-158.tar.zst -C $W && test -d $W/msvc/VC
+  done_ msvc; fi
+if step uw; then
+  rm -rf $UW; git clone -q https://github.com/ungoogled-software/ungoogled-chromium-windows $UW
+  git -C $UW checkout -q $UW_COMMIT; git -C $UW submodule update --init -q
+  test "$(git -C $U rev-parse HEAD)" = $U_COMMIT
+  git clone -q https://github.com/bitthief/ungoogled-chromium-bin $UW/_ours; git -C $UW/_ours checkout -q $OURS_COMMIT
+  (cd $UW && python3 _ours/scripts/inject.py windows . "")
+  done_ uw; fi
+if step prune; then python3 $U/utils/prune_binaries.py $S $U/pruning.list; done_ prune; fi
+if step tlb; then
+  # midl.py wants Google's prebuilt .tlb files, which pruning.list deletes: put them back from the tarball
+  grep 'win_build_output.*\.tlb' $U/pruning.list > $W/st/tlb.list
+  T=chromium-$V; sed "s#^#$T/#" $W/st/tlb.list > $W/st/tlb.members
+  rm -rf $W/st/tlbx && mkdir -p $W/st/tlbx && tar -xJf $W/chromium-$V-lite.tar.xz -C $W/st/tlbx -T $W/st/tlb.members || true
+  (cd $W/st/tlbx/$T && find . -name '*.tlb' -exec cp --parents {} $S/ \;)
+  echo "tlb restored: $(find $W/st/tlbx -name '*.tlb' | wc -l) of $(wc -l < $W/st/tlb.list)"
+  done_ tlb; fi
+if step windeps; then
+  python3 - "$UW/downloads.ini" "$W/win-src.ini" <<'PY'
+import configparser, sys
+c = configparser.RawConfigParser(); c.read(sys.argv[1])
+o = configparser.RawConfigParser()
+for s in ('directx-headers', 'webauthn', 'multimedia-redirection'):
+    o.add_section(s); [o.set(s, k, v) for k, v in c.items(s)]
+o.write(open(sys.argv[2], 'w'))
+PY
+  rm -rf $S/third_party/microsoft_dxheaders/src && mkdir -p $S/third_party/microsoft_dxheaders/src
+  python3 $U/utils/downloads.py retrieve -i $W/win-src.ini -c $W/dl
+  python3 $U/utils/downloads.py unpack -i $W/win-src.ini -c $W/dl $S
+  done_ windeps; fi
+if step patches; then
+  python3 $U/utils/patches.py apply $S $U/patches
+  # the Windows series without the two that assume a Windows host: lib-dom goes on after the Linux TypeScript (hosttools),
+  # disable-rcpy is left out (the Linux rc runs)
+  grep -v '^#' $UW/patches/series | grep -v '^\s*$' | grep -v -e windows-fix-typescript-lib-dom.patch -e windows-disable-rcpy.patch > $W/st/win-series.txt
+  while read -r p; do patch -p1 -d $S --ignore-whitespace --no-backup-if-mismatch -s -i $UW/patches/$p; done < $W/st/win-series.txt
+  done_ patches; fi
+if step toolchains; then
+  printf "solutions = []\ntarget_os = ['win']\n" > $W/.gclient
+  python3 $S/tools/clang/scripts/update.py
+  python3 $S/tools/rust/update_rust.py          # Google's Rust (with cc_bindings_from_rs); rustup's stable fails bytemuck
+  sed -i "s/commondatastorage.9oo91eapis.qjz9zk/commondatastorage.googleapis.com/g" $S/build/linux/sysroot_scripts/sysroots.json $S/build/linux/sysroot_scripts/install-sysroot.py
+  python3 $S/build/linux/sysroot_scripts/install-sysroot.py --arch=amd64
+  R=$S/build/toolchain/win/rc/linux64; curl -fsSLo $R/rc https://storage.googleapis.com/chromium-browser-clang/rc/"$(cat $R/rc.sha1)"
+  echo "$(cat $R/rc.sha1)  $R/rc" | sha1sum -c && chmod +x $R/rc
+  done_ toolchains; fi
+if step domsub; then python3 $U/utils/domain_substitution.py apply -r $U/domain_regex.list -f $U/domain_substitution.list $S; done_ domsub; fi
+CB=$S/third_party/llvm-build/Release+Asserts/bin; export CC=$CB/clang CXX=$CB/clang++ AR=$CB/llvm-ar NM=$CB/llvm-nm LLVM_BIN=$CB
+if step hosttools; then
+  mkdir -p $W/dl/h && cd $W/dl/h
+  curl -fsSLO https://nodejs.org/dist/v$NODE/node-v$NODE-linux-x64.tar.xz
+  curl -fsSL https://nodejs.org/dist/v$NODE/SHASUMS256.txt | grep " node-v$NODE-linux-x64.tar.xz$" | sha256sum -c
+  T=$S/third_party/node/linux/node-linux-x64; rm -rf $T && mkdir -p $T && tar -C $T --strip-components=1 -xJf node-v$NODE-linux-x64.tar.xz
+  curl -fsSLo ts.tgz https://github.com/microsoft/TypeScript/releases/download/v$TS/typescript-linux-x64.tgz
+  T=$S/third_party/typescript/linux-amd64/src; rm -rf $T && mkdir -p $T && tar -C $T --strip-components=1 -xzf ts.tgz
+  sed "s#typescript/windows-amd64#typescript/linux-amd64#g" $UW/patches/ungoogled-chromium/windows/windows-fix-typescript-lib-dom.patch | patch -p1 -d $S --no-backup-if-mismatch -s
+  curl -fsSLo esb.tgz https://registry.npmjs.org/@esbuild/linux-x64/-/linux-x64-$ESBUILD.tgz
+  T=$S/third_party/devtools-frontend/src/third_party/esbuild; mkdir -p $T && tar -C $T --strip-components=1 -xzf esb.tgz && cp $T/bin/esbuild $T/esbuild
+  rm -rf $S/third_party/devtools-frontend/src/node_modules/esbuild && ln -s "$(npm root -g)/esbuild" $S/third_party/devtools-frontend/src/node_modules/esbuild
+  mkdir -p $S/third_party/gperf/cipd/bin && ln -sf "$(command -v gperf)" $S/third_party/gperf/cipd/bin/gperf
+  mkdir -p $S/third_party/dawn/tools/golang/linux-amd64/bin && ln -sf "$(command -v go)" $S/third_party/dawn/tools/golang/linux-amd64/bin/go
+  mkdir -p $S/buildtools/linux64-format && ln -sf "$(command -v clang-format)" $S/buildtools/linux64-format/clang-format
+  sed -i "s/'gn.exe'/'gn'/g" $S/tools/gn/bootstrap/bootstrap.py
+  done_ hosttools; fi
+if step vsfiles; then
+  mountpoint -q $W/vs || { [ -f $W/vs.img ] || { truncate -s 16G $W/vs.img; mkfs.ext4 -q -O casefold -E encoding=utf8 $W/vs.img; }; mkdir -p $W/vs; mount -o loop $W/vs.img $W/vs; }
+  mkdir -p $W/vs/vs_files && chattr +F $W/vs/vs_files && rsync -a $W/msvc/ $W/vs/vs_files/
+  V2=$W/vs/vs_files; M=$(ls $V2/VC/Tools/MSVC | head -1); K=10.0.28000.0
+  for d in sys64 sys32 sysarm64; do mkdir -p $V2/$d; done
+  cp $V2/VC/Redist/MSVC/*/x64/Microsoft.VC*.CRT/*.dll $V2/sys64/ 2>/dev/null || true
+  cp "$V2/Windows Kits/10/Redist/$K/ucrt/DLLs/x64/"*.dll $V2/sys64/ 2>/dev/null || cp "$V2/Windows Kits/10/Redist/ucrt/DLLs/x64/"*.dll $V2/sys64/ 2>/dev/null || true
+  python3 - "$V2" "$M" "$K" "$S/build/win_toolchain.json" <<'PY'
+import json, sys
+v, m, k, out = sys.argv[1:]
+vc = ['VC', 'Tools', 'MSVC', m]; wk = ['Windows Kits', '10']
+for cpu, host in (('x64', 'x64'), ('x86', 'x86'), ('arm64', 'arm64')):
+    env = {
+      'VSINSTALLDIR': [['.']], 'VCINSTALLDIR': [['VC']], 'VCToolsInstallDir': [vc],
+      'INCLUDE': [vc + ['include'], vc + ['atlmfc', 'include']] + [wk + ['Include', k, d] for d in ('ucrt', 'um', 'shared', 'winrt', 'cppwinrt')],
+      'LIB': [vc + ['lib', cpu], vc + ['atlmfc', 'lib', cpu]] + [wk + ['Lib', k, d, cpu] for d in ('ucrt', 'um')],
+      'LIBPATH': [vc + ['lib', cpu], vc + ['atlmfc', 'lib', cpu]],
+      'PATH': [vc + ['bin', 'Hostx64', host], wk + ['bin', k, 'x64']],
+    }
+    json.dump({'env': env}, open(v + '/Windows Kits/10/bin/SetEnv.%s.json' % cpu, 'w'), indent=1)
+json.dump({'path': v, 'version': '2026', 'win_sdk': v + '/Windows Kits/10', 'wdk': v + '/wdk',
+           'runtime_dirs': [v + '/sys64', v + '/sys32', v + '/sysarm64']}, open(out, 'w'), indent=1)
+PY
+  # dbghelp/dbgcore are not in the VS manifest: NuGet's DbgEng package, pinned
+  mkdir -p $W/dl/dbg && cd $W/dl/dbg && curl -fsSLo dbgeng.nupkg https://api.nuget.org/v3-flatcontainer/microsoft.debugging.platform.dbgeng/$DBGENG/microsoft.debugging.platform.dbgeng.$DBGENG.nupkg
+  rm -rf x && unzip -qo dbgeng.nupkg -d x
+  K2="$V2/Windows Kits/10/Debuggers"; for a in x64:amd64 x86:x86 arm64:arm64; do mkdir -p "$K2/${a%%:*}"; cp x/content/${a##*:}/dbg*.dll "$K2/${a%%:*}/"; done
+  done_ vsfiles; fi
+mountpoint -q $W/vs || mount -o loop $W/vs.img $W/vs
+if step pgo; then
+  f=$(cat $S/chrome/build/win64.pgo.txt); test -f "$IN/$f" && mkdir -p $S/chrome/build/pgo_profiles && cp "$IN/$f" $S/chrome/build/pgo_profiles/
+  done_ pgo; fi
+if step sccache; then
+  if [ -f /dev/shm/sccache.env ]; then
+    cd $W/dl && curl -fsSLO https://github.com/mozilla/sccache/releases/download/v$SCCACHE/sccache-v$SCCACHE-x86_64-unknown-linux-musl.tar.gz
+    curl -fsSL https://github.com/mozilla/sccache/releases/download/v$SCCACHE/sccache-v$SCCACHE-x86_64-unknown-linux-musl.tar.gz.sha256 | awk '{print $1"  sccache-v'$SCCACHE'-x86_64-unknown-linux-musl.tar.gz"}' | sha256sum -c
+    tar -xzf sccache-v$SCCACHE-x86_64-unknown-linux-musl.tar.gz && install -m755 sccache-v$SCCACHE-x86_64-unknown-linux-musl/sccache /usr/local/bin/sccache
+  fi
+  done_ sccache; fi
+WRAP=""
+if [ -f /dev/shm/sccache.env ] && [ ! -f $W/st/sccache-off ]; then
+  set -a; . /dev/shm/sccache.env; set +a; export SCCACHE_IDLE_TIMEOUT=0 SCCACHE_DIRECT=false
+  sccache --start-server >/dev/null 2>&1 || true; WRAP=sccache
+fi
+if step args; then
+  mkdir -p $S/out/Default
+  { cat $U/flags.gn; echo; grep -vE '^(clang_version|rust_crubit_root|symbol_level|use_sysroot)=' $UW/flags.windows.gn; echo
+    echo 'target_os="win"'; echo 'v8_use_metagen=false'; echo 'rust_sysroot_absolute=""'; echo 'use_sysroot=true'
+    echo "symbol_level=$SYMBOLS"
+    # sccache cannot cache a Clang-modules compile (-fmodules, -fmodules-cache-path: 2,064 of 2,217 calls in the first try)
+    [ -n "$WRAP" ] && echo 'use_clang_modules=false'; } > $S/out/Default/args.gn
+  done_ args; fi
+cd $S
+sed -i '/^cc_wrapper=/d' out/Default/args.gn; [ -n "$WRAP" ] && echo 'cc_wrapper="sccache"' >> out/Default/args.gn
+if step gn; then ./tools/gn/bootstrap/bootstrap.py -o out/Default/gn --skip-generate-buildfiles; done_ gn; fi
+./out/Default/gn gen out/Default --fail-on-unused-args
+if [ -n "$WRAP" ] && step smoke; then
+  # sccache against ci-cache's WebDAV: base (~2,900 steps) must write to the cache without errors, else the build goes on without it
+  if timeout 900 ninja -C out/Default base && sccache --show-stats > $W/st/smoke.stats 2>&1 && \
+     awk '/^Compilations /{c=$2} /^Cache write errors/{e=$4} /^Non-cacheable calls/{n=$3} /^Average cache write/{a=$4} END{exit !(c>0 && e==0 && a>0 && n<c/10)}' $W/st/smoke.stats; then echo SCCACHE-OK
+  else echo SCCACHE-DROPPED; cat $W/st/smoke.stats || true; touch $W/st/sccache-off; sed -i '/^cc_wrapper=/d' out/Default/args.gn; ./out/Default/gn gen out/Default; fi
+  done_ smoke; fi
+# snapshot_blob.bin: a cross build cannot run the target v8_context_snapshot_generator, so V8 uses its plain startup
+# snapshot, which chrome needs beside chrome.exe; build it by name (the 2026-12-17 crash: 'Error loading V8 startup snapshot file')
+if step ninja; then time ninja -C out/Default chrome snapshot_blob.bin; done_ ninja; fi
+# d3dcompiler_47.dll: Chromium's copy step takes it from the SDK's Redist/D3D (in the toolchain tarball); target chrome
+# alone does not run it, so build it by name; the pinned stock copy is the fallback only
+if [ ! -f out/Default/d3dcompiler_47.dll ]; then ninja -C out/Default d3dcompiler_47.dll || true; fi
+if [ ! -f out/Default/d3dcompiler_47.dll ] && [ -f "$W/vs/vs_files/Windows Kits/10/Redist/D3D/x64/d3dcompiler_47.dll" ]; then
+  cp "$W/vs/vs_files/Windows Kits/10/Redist/D3D/x64/d3dcompiler_47.dll" out/Default/; fi
+if [ ! -f out/Default/d3dcompiler_47.dll ]; then
+  echo "$D3DC_SHA256  $IN/d3dcompiler_47.dll" | sha256sum -c && cp $IN/d3dcompiler_47.dll out/Default/; fi
+[ -n "$WRAP" ] && sccache --show-stats > $OUT/sccache.stats 2>&1 || true
+if step package; then
+  python3 -I - <<PY
+import sys; from pathlib import Path
+sys.path.insert(0, "$U/utils")
+import filescfg
+out = Path("$S/out/Default"); dst = Path("$OUT/ungoogled-chromium_$V-$(cat $U/revision.txt).$(cat $UW/revision.txt)_windows_x64.zip")
+ex = {Path(p) for p in ("mini_installer.exe", "mini_installer_exe_version.rc", "setup.exe", "chrome.packed.7z")}
+filescfg.create_archive(filescfg.filescfg_generator(Path("$S/chrome/tools/build/win/FILES.cfg"), out, "x64", ex), tuple(), out, dst, None)
+import zipfile
+top = dst.name[:-len(".zip")]
+with zipfile.ZipFile(dst, "a", zipfile.ZIP_DEFLATED) as z:
+    names = {n.rsplit("/", 1)[-1] for n in z.namelist()}
+    for f in ("snapshot_blob.bin", "v8_context_snapshot.bin", "d3dcompiler_47.dll"):
+        if f not in names and (out / f).is_file():
+            z.write(out / f, top + "/" + f); names.add(f); print("added", f, "(FILES.cfg left it out)")
+    if not names & {"snapshot_blob.bin", "v8_context_snapshot.bin"}: sys.exit("REFUSED: the zip has no V8 snapshot file")
+    ours = {i.filename.split("/", 1)[1]: i.file_size for i in z.infolist() if "/" in i.filename and not i.is_dir()}
+stock = dict(l.rstrip("\n").split("\t") for l in open("$IN/stock-files.txt") if l.strip())
+# stock ships v8_context_snapshot.bin, which a cross build cannot generate; snapshot_blob.bin stands in for it
+missing = sorted(f for f in stock if f not in ours and not (f == "v8_context_snapshot.bin" and "snapshot_blob.bin" in ours))
+for f in sorted(set(stock) & set(ours)):
+    a, b = int(stock[f]), ours[f]
+    if not f.startswith("locales/") and abs(a - b) > 0.1 * max(a, 1): print("SIZE  %s stock %d ours %d" % (f, a, b))
+print("only ours:", sorted(set(ours) - set(stock)))
+if missing: sys.exit("REFUSED: stock ships what ours lacks: " + ", ".join(missing))
+print(dst, dst.stat().st_size)
+PY
+  grep -n -B2 -A6 "snapshot_blob\|v8_context_snapshot" chrome/tools/build/win/FILES.cfg > $OUT/filescfg-snapshot.txt || true
+  cp out/Default/args.gn $OUT/args.gn
+  for p in chrome.dll.pdb chrome.exe.pdb chrome_elf.dll.pdb; do [ -f out/Default/$p ] && zstd -q -T0 -10 -f out/Default/$p -o $OUT/$p.zst; done
+  cd $OUT && sha256sum *.zip *.zst args.gn > SHA256SUMS
+  done_ package; fi
+echo WINCROSS-DONE

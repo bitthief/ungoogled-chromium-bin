@@ -1,0 +1,35 @@
+# Windows x64 cross-built on Linux
+
+`scripts/wincross/build.sh` builds the Windows x64 zip of ungoogled-chromium with this repository's patch set on a
+Linux server (Ubuntu 26.04, root), instead of a Windows build machine. It is one recipe: every step leaves a stamp in
+`/w/st`, so a rerun after a failure resumes where it stopped.
+
+## Inputs, placed before the run
+- `/w/in/msvc-toolchain-158.tar.zst` - the MSVC toolchain and Windows SDK as Chromium's `vs_toolchain` packs them
+  (made once on a Windows machine), with `/w/in/TOOLCHAIN.SHA256SUMS` naming it and the PGO profile.
+- `/w/in/*.profdata` - the PGO profile for the version built.
+- `/w/in/stock-files.txt` - the file list of the stock ungoogled-chromium zip of the same version (`path<TAB>size`);
+  the package step refuses a zip that lacks a stock file.
+- `/w/in/d3dcompiler_47.dll` - a fallback only (Microsoft's redistributable, sha256 pinned in the script); the SDK's
+  `Redist/D3D/x64` copy comes first.
+- Optional: `/dev/shm/sccache.env` with `SCCACHE_WEBDAV_*` lines (RAM only) - sccache over WebDAV. With it on,
+  `use_clang_modules=false` is set (a modules compile is not cacheable), and a smoke compile must show cache writes
+  before the full build uses it.
+- `SYMBOLS=1` (the default) keeps `symbol_level=1` and ships the PDBs zstd-compressed beside the zip; the zip itself is
+  the same as a release build's.
+
+## Output
+`/w/out`: the zip, `SHA256SUMS`, `args.gn`, `sccache.stats`, the PDBs, `filescfg-snapshot.txt`.
+
+## What differs from a native build
+- `snapshot_blob.bin` instead of `v8_context_snapshot.bin`: the cross-build makes no context snapshot. `FILES.cfg` leaves
+  `snapshot_blob.bin` out, so the package step adds it (without it chrome.exe dies at start with
+  `gin\v8_initializer.cc: Error loading V8 startup snapshot file`), and refuses a zip with neither.
+- `d3dcompiler_47.dll` is added the same way (the target `chrome` alone does not copy it).
+- `resources.pak` is about 3.6 MB smaller: the WebUI code cache (`*_code_cache_resources.pak`) is generated only when
+  the host toolchain is the target's (`ui/webui/webui_features.gni`, crbug.com/399764218). WebUI pages compile their
+  JavaScript when they open instead; nothing is missing functionally.
+
+## Checked
+158.0.8127.107-1.1 (2026-12-17): started on Windows 11 with a new profile, GPU on, settings, side panels, video and a
+headless `--dump-dom` run - no crash.
