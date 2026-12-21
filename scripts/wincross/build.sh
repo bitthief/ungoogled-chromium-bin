@@ -44,7 +44,7 @@ echo "$KEY" > $W/st/KEY
 idx() { local i=0 n; for n in $ORDER; do i=$((i+1)); [ "$n" = "$1" ] && { echo $i; return; }; done; echo "unknown step $1" >&2; exit 2; }
 step() {
   [ -f $W/st/$1.done ] && return 1
-  local me f; me=$(idx "$1"); echo "=== $1 $(date -u +%T)"
+  local me f; me=$(idx "$1") || exit 2; echo "=== $1 $(date -u +%T)"
   for f in $W/st/*.done; do
     [ -f "$f" ] || continue
     n=$(cat "$f"); if ! [[ $n =~ ^[0-9]+$ ]] || [ "$n" -gt "$me" ]; then echo "  clears ${f##*/}"; rm -f "$f"; fi
@@ -52,6 +52,13 @@ step() {
   return 0
 }
 done_() { idx "$1" > $W/st/$1.done; }
+# sccache's --show-stats after the smoke build: it wrote to the WebDAV cache (opendal prints the scheme in lower case:
+# 'Cache location  webdav, name: ...'), compiled something, wrote without errors and cached nearly every call.
+# test-smoke-stats.sh runs it on a real WebDAV run's stats (testdata/)
+smoke_ok() {
+  grep -qiE '^Cache location[[:space:]]+webdav,' "$1" &&
+  awk '/^Compilations /{c=$2} /^Cache write errors/{e=$4} /^Non-cacheable calls/{n=$3} /^Average cache write/{a=$4} END{exit !(c>0 && e==0 && a>0 && n<c/10)}' "$1"
+}
 export DEBIAN_FRONTEND=noninteractive
 if step pkgs; then
   apt-get update -q && apt-get install -yq git python3 python3-venv msitools e2fsprogs xz-utils zstd ninja-build gperf bison flex \
@@ -64,7 +71,10 @@ if step source; then
   done_ source; fi
 if step msvc; then
   cd $IN && printf '%s  %s\n' "$MSVC_SHA256" msvc-toolchain-158.tar.zst "$PGO_SHA256" "$PGO_FILE" | sha256sum -c
-  tar -I zstd -xf $IN/msvc-toolchain-158.tar.zst -C $W && test -d $W/msvc/VC
+  # a rerun unpacks into an empty folder: tar over an old $W/msvc would keep files the pinned tarball lacks
+  rm -rf -- "$W/msvc"
+  tar -I zstd -xf $IN/msvc-toolchain-158.tar.zst -C $W
+  test -d $W/msvc/VC
   done_ msvc; fi
 if step uw; then
   rm -rf $UW; git clone -q https://github.com/ungoogled-software/ungoogled-chromium-windows $UW
@@ -124,7 +134,9 @@ if step hosttools; then
   T=$S/third_party/typescript/linux-amd64/src; rm -rf $T && mkdir -p $T && tar -C $T --strip-components=1 -xzf ts.tgz
   sed "s#typescript/windows-amd64#typescript/linux-amd64#g" $UW/patches/ungoogled-chromium/windows/windows-fix-typescript-lib-dom.patch > $W/st/lib-dom.patch
   grep -q typescript/linux-amd64 $W/st/lib-dom.patch || { echo "lib-dom: the patch no longer names typescript/windows-amd64" >&2; exit 2; }
-  patch -p1 -d $S --no-backup-if-mismatch -s < $W/st/lib-dom.patch
+  # a rerun of the step finds it applied: skip it then, never apply it twice
+  if patch -p1 -d $S -R --dry-run -f -s < $W/st/lib-dom.patch >/dev/null 2>&1; then echo "lib-dom: already applied"
+  else patch -p1 -d $S --no-backup-if-mismatch -s < $W/st/lib-dom.patch; fi
   curl -fsSLo esb.tgz https://registry.npmjs.org/@esbuild/linux-x64/-/linux-x64-$ESBUILD.tgz
   echo "$ESBUILD_SHA256  esb.tgz" | sha256sum -c
   T=$S/third_party/devtools-frontend/src/third_party/esbuild; mkdir -p $T && tar -C $T --strip-components=1 -xzf esb.tgz && cp $T/bin/esbuild $T/esbuild
@@ -142,7 +154,7 @@ if step hosttools; then
   done_ hosttools; fi
 if step vsfiles; then
   mountpoint -q $W/vs || { [ -f $W/vs.img ] || { truncate -s 16G $W/vs.img; mkfs.ext4 -q -O casefold -E encoding=utf8 $W/vs.img; }; mkdir -p $W/vs; mount -o loop $W/vs.img $W/vs; }
-  mkdir -p $W/vs/vs_files && chattr +F $W/vs/vs_files && rsync -a $W/msvc/ $W/vs/vs_files/
+  mkdir -p $W/vs/vs_files && chattr +F $W/vs/vs_files && rsync -a --delete $W/msvc/ $W/vs/vs_files/
   # the tarball holds one MSVC version and the SDK 10.0.28000.0; anything else is a different tarball than the pin
   V2=$W/vs/vs_files; K=10.0.28000.0; mapfile -t MS < <(ls $V2/VC/Tools/MSVC)
   [ "${#MS[@]}" = 1 ] && [ -d "$V2/Windows Kits/10/Include/$K" ] || { echo "vsfiles: ${#MS[@]} MSVC versions or no SDK $K" >&2; exit 2; }
@@ -191,20 +203,29 @@ if [ -f /dev/shm/sccache.env ] && [ ! -f $W/st/sccache-off ]; then
   # (secret-read: begin/end mark the only place a secret is read; test-secret-trace.sh runs it with a seeded value)
   # secret-read: begin
   # the file is parsed, never sourced (nothing in it runs, no error echoes a line); only the SCCACHE_WEBDAV_* names are
-  # taken, and they reach the sccache server alone: nothing is exported, so ninja and the compilers never see them
+  # taken, and they reach the sccache server alone: exported only inside the subshell that execs it, so ninja and the
+  # compilers never see them
   { set +x; } 2>/dev/null
-  ccenv=()
+  # a CRLF line end and an 'export ' prefix are taken; ENDPOINT, USERNAME and PASSWORD must all be there (a missing
+  # one is named, never a value), else the build goes on without sccache. The values reach sccache through the
+  # environment of a subshell that execs it - never a command line (/proc/<pid>/cmdline is readable by every user)
+  ccenv=(); have=" "
   while IFS= read -r l || [ -n "$l" ]; do
+    l=${l%$'\r'}; l=${l#export }
     [[ $l =~ ^(SCCACHE_WEBDAV_(ENDPOINT|USERNAME|PASSWORD|KEY_PREFIX))=(.*)$ ]] || continue
-    n=${BASH_REMATCH[1]}; v=${BASH_REMATCH[3]}
+    n=${BASH_REMATCH[1]}; k=${BASH_REMATCH[2]}; v=${BASH_REMATCH[3]}
     if [[ $v =~ ^\"(.*)\"$ || $v =~ ^\'(.*)\'$ ]]; then v=${BASH_REMATCH[1]}; fi
-    ccenv+=("$n=$v")
+    ccenv+=("$n=$v"); have+="$k "
   done < /dev/shm/sccache.env 2>/dev/null
-  SCCACHE_IDLE_TIMEOUT=0 SCCACHE_DIRECT=false env "${ccenv[@]}" sccache --start-server >/dev/null 2>&1 || true
-  ccenv=(); unset l n v; set -x
+  missing=""; for k in ENDPOINT USERNAME PASSWORD; do [[ $have == *" $k "* ]] || missing+=" SCCACHE_WEBDAV_$k"; done
+  if [ -z "$missing" ]; then
+    ( export SCCACHE_IDLE_TIMEOUT=0 SCCACHE_DIRECT=false "${ccenv[@]}"; exec sccache --start-server ) >/dev/null 2>&1 || true
+  fi
+  [ -z "$missing" ] || echo "sccache.env lacks$missing - the build goes on without sccache"
+  # BASH_REMATCH would keep the last value matched: match a name over it
+  [[ ${k:-none} =~ ^[A-Z_a-z]+$ ]] || true; ccenv=(); unset l n k v; set -x
   # secret-read: end
-  export SCCACHE_IDLE_TIMEOUT=0 SCCACHE_DIRECT=false
-  WRAP=sccache
+  if [ -z "$missing" ]; then export SCCACHE_IDLE_TIMEOUT=0 SCCACHE_DIRECT=false; WRAP=sccache; fi
 fi
 # args.gn is written every run (SYMBOLS and sccache may differ between runs on one /w)
 if true; then
@@ -221,8 +242,8 @@ if step gn; then ./tools/gn/bootstrap/bootstrap.py -o out/Default/gn --skip-gene
 ./out/Default/gn gen out/Default --fail-on-unused-args
 if [ -n "$WRAP" ] && step smoke; then
   # sccache against ci-cache's WebDAV: base (~2,900 steps) must write to the cache without errors, else the build goes on without it
-  if timeout 900 ninja -C out/Default base && sccache --show-stats > $W/st/smoke.stats 2>&1 && \
-     awk '/^Compilations /{c=$2} /^Cache write errors/{e=$4} /^Non-cacheable calls/{n=$3} /^Average cache write/{a=$4} END{exit !(c>0 && e==0 && a>0 && n<c/10)}' $W/st/smoke.stats; then echo SCCACHE-OK
+  # the stats must name the WebDAV cache: a server that came up without it caches on the local disk
+  if timeout 900 ninja -C out/Default base && sccache --show-stats > $W/st/smoke.stats 2>&1 && smoke_ok $W/st/smoke.stats; then echo SCCACHE-OK
   else echo SCCACHE-DROPPED; cat $W/st/smoke.stats || true; touch $W/st/sccache-off; sed -i '/^cc_wrapper=/d' out/Default/args.gn; ./out/Default/gn gen out/Default; fi
   done_ smoke; fi
 # snapshot_blob.bin: a cross build cannot run the target v8_context_snapshot_generator, so V8 uses its plain startup
@@ -269,7 +290,8 @@ print(dst, dst.stat().st_size)
 PY
   grep -n -B2 -A6 "snapshot_blob\|v8_context_snapshot" chrome/tools/build/win/FILES.cfg > $OUT/filescfg-snapshot.txt || true
   cp out/Default/args.gn $OUT/args.gn
-  for p in chrome.dll.pdb chrome.exe.pdb chrome_elf.dll.pdb; do [ -f out/Default/$p ] && zstd -q -T0 -10 -f out/Default/$p -o $OUT/$p.zst; done
-  cd $OUT && sha256sum *.zip *.zst args.gn > SHA256SUMS
+  for p in chrome.dll.pdb chrome.exe.pdb chrome_elf.dll.pdb; do if [ -f out/Default/$p ]; then zstd -q -T0 -10 -f out/Default/$p -o $OUT/$p.zst; fi; done
+  # SYMBOLS=0 makes no PDBs: list what is there, never a literal *.zst
+  cd $OUT && shopt -s nullglob && sha256sum -- *.zip *.zst args.gn > SHA256SUMS && shopt -u nullglob
   done_ package; fi
 echo WINCROSS-DONE
