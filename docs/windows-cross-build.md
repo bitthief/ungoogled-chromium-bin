@@ -2,7 +2,10 @@
 
 `scripts/wincross/build.sh` builds the Windows x64 zip of ungoogled-chromium with this repository's patch set on a
 Linux server (Ubuntu 26.04, root), instead of a Windows build machine. It is one recipe: every step leaves a stamp in
-`/w/st`, so a rerun after a failure resumes where it stopped.
+`/w/st`, so a rerun after a failure resumes where it stopped. A step that runs again clears the stamps of every later
+step, and a change of version, commits or pins clears them all, so a reused `/w` never keeps a step built from other
+inputs. Our patch set is `OURS_COMMIT` (a parameter: `OURS_COMMIT=<sha> bash build.sh`; by default the commit of the
+first build, a29c95a, kept so its crash offset could be compared - a release build sets the checkout's commit).
 
 ## Inputs, placed before the run
 - `/w/in/msvc-toolchain-158.tar.zst` - the MSVC toolchain and Windows SDK as Chromium's `vs_toolchain` packs them
@@ -11,8 +14,9 @@ Linux server (Ubuntu 26.04, root), instead of a Windows build machine. It is one
   the script. Every input and download is pinned in the script itself, never checked against a sums file beside it;
   while the three are empty the build refuses to start (they are filled in a reviewed commit from the copy the
   fix-1 build verified, read from inside Hetzner, where ci-cache answers).
-- `/w/in/stock-files.txt` - the file list of the stock ungoogled-chromium zip of the same version (`path<TAB>size`);
-  the package step refuses a zip that lacks a stock file.
+- `/w/in/stock-files.txt` - the file list of the stock ungoogled-chromium zip of the same version, one line per file:
+  its path below the zip's top folder (`chrome.exe`, `locales/en-US.pak`), a TAB, its size in bytes; sha256 pinned in
+  the script (`STOCK_FILES_SHA256`). The package step refuses a zip that lacks a stock file.
 - `/w/in/d3dcompiler_47.dll` - a fallback only (Microsoft's redistributable, sha256 pinned in the script); the SDK's
   `Redist/D3D/x64` copy comes first.
 - Optional: `/dev/shm/sccache.env` with `SCCACHE_WEBDAV_*` lines (RAM only; read with the trace off, so the password
@@ -38,6 +42,12 @@ A new secret goes inside that block, never anywhere else.
   `snapshot_blob.bin` out, so the package step adds it (without it chrome.exe dies at start with
   `gin\v8_initializer.cc: Error loading V8 startup snapshot file`), and refuses a zip with neither.
 - `d3dcompiler_47.dll` is added the same way (the target `chrome` alone does not copy it).
+- The 48 prebuilt `.tlb` files under `third_party/win_build_output` that `pruning.list` deletes are put back from the
+  same pinned tarball (midl.py needs them on a Linux host); the step fails unless every one is restored.
+- With sccache on, `use_clang_modules=false` (a Clang-modules compile is not cacheable): the same code, compiled without
+  modules.
+- `symbol_level=1` by default (`SYMBOLS=1`), not the release flags' 0: the PDBs ship beside the zip, and `chrome.dll`
+  and the other binaries carry their debug directory.
 - `resources.pak` is about 3.6 MB smaller: the WebUI code cache (`*_code_cache_resources.pak`) is generated only when
   the host toolchain is the target's (`ui/webui/webui_features.gni`, crbug.com/399764218). WebUI pages compile their
   JavaScript when they open instead; nothing is missing functionally.

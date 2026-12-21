@@ -8,11 +8,18 @@
 set -euxo pipefail
 V=158.0.8127.107; W=/w; S=$W/src; UW=$W/uw; U=$UW/ungoogled-chromium; IN=$W/in; OUT=$W/out
 UW_COMMIT=1beacf7de96951ea34d370a499b95a21ac31292e; U_COMMIT=643d2e496b5d3ba60edac287e2fd9a04c8d08dbf
-OURS_COMMIT=a29c95a323bff5082dc7674d71b7d6a4a575a11b   # the same as the first build, so its crash offset can be compared
+# our patches' commit: a parameter (OURS_COMMIT=<sha> bash build.sh), by default the one of the first build, so its crash
+# offset could be compared; set it to the checkout's commit for a release
+OURS_COMMIT=${OURS_COMMIT:-a29c95a323bff5082dc7674d71b7d6a4a575a11b}
+[[ $OURS_COMMIT =~ ^[0-9a-f]{40}$ ]] || { echo "OURS_COMMIT must be a full commit sha" >&2; exit 2; }
 NODE=24.12.0; TS=7.0.2; ESBUILD=0.28.2; DBGENG=20260319.1511.0; SCCACHE=0.21.0
 SYMBOLS=${SYMBOLS:-1}
 D3DC_SHA256=3e56c1a0867aa04cbca948b3664fcac5d51275865cd044a45a3fd6ce636ee914
 # every download and input pinned here, never from a sums file beside the input (that would check a file against itself)
+CHROMIUM_SHA256=660ab903396da3b8fbcbf3a19cc14843ba50925aeb4a2ec9d7d0885cfa94d6a6  # chromium-$V-lite.tar.xz
+NODE_SHA256=bdebee276e58d0ef5448f3d5ac12c67daa963dd5e0a9bb621a53d1cefbc852fd      # node-v$NODE-linux-x64.tar.xz
+SCCACHE_SHA256=178e37c0b0d48f8f95f72b6ea9e1f2c1327be93822dc98de36d25c851dc65c80   # sccache-v$SCCACHE-x86_64-unknown-linux-musl.tar.gz
+STOCK_FILES_SHA256=6e548ea1d878c2b0c6e0113f8e6ea8de98996c8ca157c859374081c58ef37a59  # /w/in/stock-files.txt of stock $V-1.1
 TS_SHA256=7ecad6f67377e831856367ab062ef394f21506a611405bf8ac0ff039348637d3        # typescript-linux-x64.tgz v$TS
 ESBUILD_SHA256=9573bb2233aab0f9ea7647d5cca9726113cc1768de61d66b17267f4db84488f6   # @esbuild/linux-x64 $ESBUILD (= npm's integrity)
 DBGENG_SHA256=875678516f9ceed4a1c8b9b106d165106fcaa38723ad7c584c47b95b231600de    # microsoft.debugging.platform.dbgeng $DBGENG
@@ -23,8 +30,20 @@ MSVC_SHA256=; PGO_FILE=; PGO_SHA256=
 [[ $MSVC_SHA256 =~ ^[0-9a-f]{64}$ && $PGO_SHA256 =~ ^[0-9a-f]{64}$ && $PGO_FILE =~ ^[A-Za-z0-9._-]+\.profdata$ ]] \
   || { echo "MSVC_SHA256, PGO_FILE and PGO_SHA256 are not pinned in this script yet (docs/windows-cross-build.md)" >&2; exit 2; }
 mkdir -p $W/st $W/dl $OUT
-step() { [ -f $W/st/$1 ] && return 1; echo "=== $1 $(date -u +%T)"; return 0; }
-done_() { touch $W/st/$1; }
+# stamps: <step>.done holds the step's place in ORDER; a step that runs again clears every later stamp, and stamps made
+# for another version, commit set or pin set are all cleared (a reused /w never keeps a step built from other inputs)
+ORDER="pkgs source msvc uw prune tlb windeps patches toolchains domsub hosttools vsfiles pgo sccache gn smoke ninja package"
+KEY="$V $UW_COMMIT $U_COMMIT $OURS_COMMIT $CHROMIUM_SHA256 $MSVC_SHA256 $PGO_SHA256"
+if [ -f $W/st/KEY ] && [ "$(cat $W/st/KEY)" != "$KEY" ]; then echo "the inputs changed since the stamps were made: every step again"; find $W/st -maxdepth 1 -type f -delete; fi
+echo "$KEY" > $W/st/KEY
+idx() { local i=0 n; for n in $ORDER; do i=$((i+1)); [ "$n" = "$1" ] && { echo $i; return; }; done; echo "unknown step $1" >&2; exit 2; }
+step() {
+  [ -f $W/st/$1.done ] && return 1
+  local me f; me=$(idx "$1"); echo "=== $1 $(date -u +%T)"
+  for f in $W/st/*.done; do [ -f "$f" ] && [ "$(cat "$f")" -gt "$me" ] && { echo "  clears ${f##*/}"; rm -f "$f"; }; done
+  return 0
+}
+done_() { idx "$1" > $W/st/$1.done; }
 export DEBIAN_FRONTEND=noninteractive
 if step pkgs; then
   apt-get update -q && apt-get install -yq git python3 python3-venv msitools e2fsprogs xz-utils zstd ninja-build gperf bison flex \
@@ -33,8 +52,7 @@ if step pkgs; then
   done_ pkgs; fi
 if step source; then
   cd $W && curl -fsSLo chromium-$V-lite.tar.xz https://commondatastorage.googleapis.com/chromium-browser-official/chromium-$V-lite.tar.xz
-  curl -fsSLo chromium-$V-lite.tar.xz.hashes https://commondatastorage.googleapis.com/chromium-browser-official/chromium-$V-lite.tar.xz.hashes
-  echo "$(awk '$1=="sha256" {print $2}' chromium-$V-lite.tar.xz.hashes)  chromium-$V-lite.tar.xz" | sha256sum -c
+  echo "$CHROMIUM_SHA256  chromium-$V-lite.tar.xz" | sha256sum -c
   rm -rf $S && mkdir -p $S && tar -C $S --strip-components=1 -xJf chromium-$V-lite.tar.xz
   done_ source; fi
 if step msvc; then
@@ -53,9 +71,10 @@ if step tlb; then
   # midl.py wants Google's prebuilt .tlb files, which pruning.list deletes: put them back from the tarball
   grep 'win_build_output.*\.tlb' $U/pruning.list > $W/st/tlb.list
   T=chromium-$V; sed "s#^#$T/#" $W/st/tlb.list > $W/st/tlb.members
-  rm -rf $W/st/tlbx && mkdir -p $W/st/tlbx && tar -xJf $W/chromium-$V-lite.tar.xz -C $W/st/tlbx -T $W/st/tlb.members || true
+  rm -rf $W/st/tlbx && mkdir -p $W/st/tlbx && tar -xJf $W/chromium-$V-lite.tar.xz -C $W/st/tlbx -T $W/st/tlb.members
   (cd $W/st/tlbx/$T && find . -name '*.tlb' -exec cp --parents {} $S/ \;)
-  echo "tlb restored: $(find $W/st/tlbx -name '*.tlb' | wc -l) of $(wc -l < $W/st/tlb.list)"
+  n=$(find $W/st/tlbx -name '*.tlb' | wc -l); want=$(wc -l < $W/st/tlb.list); echo "tlb restored: $n of $want"
+  [ "$want" -gt 0 ] && [ "$n" = "$want" ] || { echo "tlb: $n of $want restored" >&2; exit 2; }
   done_ tlb; fi
 if step windeps; then
   python3 - "$UW/downloads.ini" "$W/win-src.ini" <<'PY'
@@ -74,14 +93,13 @@ if step patches; then
   python3 $U/utils/patches.py apply $S $U/patches
   # the Windows series without the two that assume a Windows host: lib-dom goes on after the Linux TypeScript (hosttools),
   # disable-rcpy is left out (the Linux rc runs)
-  grep -v '^#' $UW/patches/series | grep -v '^\s*$' | grep -v -e windows-fix-typescript-lib-dom.patch -e windows-disable-rcpy.patch > $W/st/win-series.txt
+  sed 's/[[:space:]]*#.*//' $UW/patches/series | grep -v '^\s*$' | grep -v -e windows-fix-typescript-lib-dom.patch -e windows-disable-rcpy.patch > $W/st/win-series.txt
   while read -r p; do patch -p1 -d $S --ignore-whitespace --no-backup-if-mismatch -s -i $UW/patches/$p; done < $W/st/win-series.txt
   done_ patches; fi
 if step toolchains; then
   printf "solutions = []\ntarget_os = ['win']\n" > $W/.gclient
   python3 $S/tools/clang/scripts/update.py
   python3 $S/tools/rust/update_rust.py          # Google's Rust (with cc_bindings_from_rs); rustup's stable fails bytemuck
-  sed -i "s/commondatastorage.9oo91eapis.qjz9zk/commondatastorage.googleapis.com/g" $S/build/linux/sysroot_scripts/sysroots.json $S/build/linux/sysroot_scripts/install-sysroot.py
   python3 $S/build/linux/sysroot_scripts/install-sysroot.py --arch=amd64
   R=$S/build/toolchain/win/rc/linux64; curl -fsSLo $R/rc https://storage.googleapis.com/chromium-browser-clang/rc/"$(cat $R/rc.sha1)"
   echo "$(cat $R/rc.sha1)  $R/rc" | sha1sum -c && chmod +x $R/rc
@@ -91,7 +109,7 @@ CB=$S/third_party/llvm-build/Release+Asserts/bin; export CC=$CB/clang CXX=$CB/cl
 if step hosttools; then
   mkdir -p $W/dl/h && cd $W/dl/h
   curl -fsSLO https://nodejs.org/dist/v$NODE/node-v$NODE-linux-x64.tar.xz
-  curl -fsSL https://nodejs.org/dist/v$NODE/SHASUMS256.txt | grep " node-v$NODE-linux-x64.tar.xz$" | sha256sum -c
+  echo "$NODE_SHA256  node-v$NODE-linux-x64.tar.xz" | sha256sum -c
   T=$S/third_party/node/linux/node-linux-x64; rm -rf $T && mkdir -p $T && tar -C $T --strip-components=1 -xJf node-v$NODE-linux-x64.tar.xz
   curl -fsSLo ts.tgz https://github.com/microsoft/TypeScript/releases/download/v$TS/typescript-linux-x64.tgz
   echo "$TS_SHA256  ts.tgz" | sha256sum -c
@@ -109,7 +127,10 @@ if step hosttools; then
 if step vsfiles; then
   mountpoint -q $W/vs || { [ -f $W/vs.img ] || { truncate -s 16G $W/vs.img; mkfs.ext4 -q -O casefold -E encoding=utf8 $W/vs.img; }; mkdir -p $W/vs; mount -o loop $W/vs.img $W/vs; }
   mkdir -p $W/vs/vs_files && chattr +F $W/vs/vs_files && rsync -a $W/msvc/ $W/vs/vs_files/
-  V2=$W/vs/vs_files; M=$(ls $V2/VC/Tools/MSVC | head -1); K=10.0.28000.0
+  # the tarball holds one MSVC version and the SDK 10.0.28000.0; anything else is a different tarball than the pin
+  V2=$W/vs/vs_files; K=10.0.28000.0; mapfile -t MS < <(ls $V2/VC/Tools/MSVC)
+  [ "${#MS[@]}" = 1 ] && [ -d "$V2/Windows Kits/10/Include/$K" ] || { echo "vsfiles: ${#MS[@]} MSVC versions or no SDK $K" >&2; exit 2; }
+  M=${MS[0]}
   for d in sys64 sys32 sysarm64; do mkdir -p $V2/$d; done
   cp $V2/VC/Redist/MSVC/*/x64/Microsoft.VC*.CRT/*.dll $V2/sys64/ 2>/dev/null || true
   cp "$V2/Windows Kits/10/Redist/$K/ucrt/DLLs/x64/"*.dll $V2/sys64/ 2>/dev/null || cp "$V2/Windows Kits/10/Redist/ucrt/DLLs/x64/"*.dll $V2/sys64/ 2>/dev/null || true
@@ -138,12 +159,13 @@ PY
 mountpoint -q $W/vs || mount -o loop $W/vs.img $W/vs
 if step pgo; then
   f=$(cat $S/chrome/build/win64.pgo.txt); [ "$f" = "$PGO_FILE" ] || { echo "the source names PGO profile $f, the pin is $PGO_FILE" >&2; exit 2; }
-  test -f "$IN/$f" && mkdir -p $S/chrome/build/pgo_profiles && cp "$IN/$f" $S/chrome/build/pgo_profiles/
+  mkdir -p $S/chrome/build/pgo_profiles && cp "$IN/$f" $S/chrome/build/pgo_profiles/
+  echo "$PGO_SHA256  $S/chrome/build/pgo_profiles/$f" | sha256sum -c
   done_ pgo; fi
 if step sccache; then
   if [ -f /dev/shm/sccache.env ]; then
     cd $W/dl && curl -fsSLO https://github.com/mozilla/sccache/releases/download/v$SCCACHE/sccache-v$SCCACHE-x86_64-unknown-linux-musl.tar.gz
-    curl -fsSL https://github.com/mozilla/sccache/releases/download/v$SCCACHE/sccache-v$SCCACHE-x86_64-unknown-linux-musl.tar.gz.sha256 | awk '{print $1"  sccache-v'$SCCACHE'-x86_64-unknown-linux-musl.tar.gz"}' | sha256sum -c
+    echo "$SCCACHE_SHA256  sccache-v$SCCACHE-x86_64-unknown-linux-musl.tar.gz" | sha256sum -c
     tar -xzf sccache-v$SCCACHE-x86_64-unknown-linux-musl.tar.gz && install -m755 sccache-v$SCCACHE-x86_64-unknown-linux-musl/sccache /usr/local/bin/sccache
   fi
   done_ sccache; fi
@@ -157,14 +179,15 @@ if [ -f /dev/shm/sccache.env ] && [ ! -f $W/st/sccache-off ]; then
   export SCCACHE_IDLE_TIMEOUT=0 SCCACHE_DIRECT=false
   sccache --start-server >/dev/null 2>&1 || true; WRAP=sccache
 fi
-if step args; then
+# args.gn is written every run (SYMBOLS and sccache may differ between runs on one /w)
+if true; then
   mkdir -p $S/out/Default
   { cat $U/flags.gn; echo; grep -vE '^(clang_version|rust_crubit_root|symbol_level|use_sysroot)=' $UW/flags.windows.gn; echo
     echo 'target_os="win"'; echo 'v8_use_metagen=false'; echo 'rust_sysroot_absolute=""'; echo 'use_sysroot=true'
     echo "symbol_level=$SYMBOLS"
     # sccache cannot cache a Clang-modules compile (-fmodules, -fmodules-cache-path: 2,064 of 2,217 calls in the first try)
     [ -n "$WRAP" ] && echo 'use_clang_modules=false'; } > $S/out/Default/args.gn
-  done_ args; fi
+fi
 cd $S
 sed -i '/^cc_wrapper=/d' out/Default/args.gn; [ -n "$WRAP" ] && echo 'cc_wrapper="sccache"' >> out/Default/args.gn
 if step gn; then ./tools/gn/bootstrap/bootstrap.py -o out/Default/gn --skip-generate-buildfiles; done_ gn; fi
@@ -180,13 +203,14 @@ if [ -n "$WRAP" ] && step smoke; then
 if step ninja; then time ninja -C out/Default chrome snapshot_blob.bin; done_ ninja; fi
 # d3dcompiler_47.dll: Chromium's copy step takes it from the SDK's Redist/D3D (in the toolchain tarball); target chrome
 # alone does not run it, so build it by name; the pinned stock copy is the fallback only
-if [ ! -f out/Default/d3dcompiler_47.dll ]; then ninja -C out/Default d3dcompiler_47.dll || true; fi
+if [ ! -f out/Default/d3dcompiler_47.dll ]; then ninja -C out/Default d3dcompiler_47.dll || echo "d3dcompiler_47.dll: no build target - the SDK's or the pinned copy next"; fi
 if [ ! -f out/Default/d3dcompiler_47.dll ] && [ -f "$W/vs/vs_files/Windows Kits/10/Redist/D3D/x64/d3dcompiler_47.dll" ]; then
   cp "$W/vs/vs_files/Windows Kits/10/Redist/D3D/x64/d3dcompiler_47.dll" out/Default/; fi
 if [ ! -f out/Default/d3dcompiler_47.dll ]; then
   echo "$D3DC_SHA256  $IN/d3dcompiler_47.dll" | sha256sum -c && cp $IN/d3dcompiler_47.dll out/Default/; fi
 [ -n "$WRAP" ] && sccache --show-stats > $OUT/sccache.stats 2>&1 || true
 if step package; then
+  echo "$STOCK_FILES_SHA256  $IN/stock-files.txt" | sha256sum -c
   python3 -I - <<PY
 import sys; from pathlib import Path
 sys.path.insert(0, "$U/utils")
