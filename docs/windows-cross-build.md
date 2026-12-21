@@ -22,6 +22,14 @@ Linux server (Ubuntu 26.04, root), instead of a Windows build machine. It is one
 - `SYMBOLS=1` (the default) keeps `symbol_level=1` and ships the PDBs zstd-compressed beside the zip; the zip itself is
   the same as a release build's.
 
+## Secrets and the trace
+`build.sh` runs under `set -x`, so whatever it reads with the trace on is in the build log. The one place a secret is
+read is the block between `# secret-read: begin` and `# secret-read: end`, with the trace off. Run
+`bash scripts/wincross/test-secret-trace.sh` before every build and after every change to the recipe: it runs that
+block with a seeded value and fails if the value reaches the trace, if `/dev/shm` is read anywhere else, if a
+`*PASSWORD*`/`*TOKEN*`/`*SECRET*` variable is expanded outside the block, or if the build prints its environment.
+A new secret goes inside that block, never anywhere else.
+
 ## Output
 `/w/out`: the zip, `SHA256SUMS`, `args.gn`, `sccache.stats`, the PDBs, `filescfg-snapshot.txt`.
 

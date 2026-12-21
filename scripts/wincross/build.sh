@@ -150,7 +150,10 @@ if step sccache; then
 WRAP=""
 if [ -f /dev/shm/sccache.env ] && [ ! -f $W/st/sccache-off ]; then
   # the trace off while the credentials are read: set -x would print every SCCACHE_WEBDAV_* assignment into the log
+  # (secret-read: begin/end mark the only place a secret is read; test-secret-trace.sh runs it with a seeded value)
+  # secret-read: begin
   { set +x; } 2>/dev/null; set -a; . /dev/shm/sccache.env; set +a; set -x
+  # secret-read: end
   export SCCACHE_IDLE_TIMEOUT=0 SCCACHE_DIRECT=false
   sccache --start-server >/dev/null 2>&1 || true; WRAP=sccache
 fi
