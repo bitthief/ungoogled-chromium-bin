@@ -8,20 +8,23 @@
 set -euxo pipefail
 V=158.0.8127.107; W=/w; S=$W/src; UW=$W/uw; U=$UW/ungoogled-chromium; IN=$W/in; OUT=$W/out
 UW_COMMIT=1beacf7de96951ea34d370a499b95a21ac31292e; U_COMMIT=643d2e496b5d3ba60edac287e2fd9a04c8d08dbf
-# our patches' commit: a parameter (OURS_COMMIT=<sha> bash build.sh), by default the one of the first build, so its crash
-# offset could be compared; set it to the checkout's commit for a release
-OURS_COMMIT=${OURS_COMMIT:-a29c95a323bff5082dc7674d71b7d6a4a575a11b}
-[[ $OURS_COMMIT =~ ^[0-9a-f]{40}$ ]] || { echo "OURS_COMMIT must be a full commit sha" >&2; exit 2; }
+# our patches' commit: a required parameter (OURS_COMMIT=<sha> bash build.sh), no default, so no build takes an old set
+OURS_COMMIT=${OURS_COMMIT:-}
+[[ $OURS_COMMIT =~ ^[0-9a-f]{40}$ ]] || { echo "OURS_COMMIT (the full commit sha of our patches) is required" >&2; exit 2; }
 NODE=24.12.0; TS=7.0.2; ESBUILD=0.28.2; DBGENG=20260319.1511.0; SCCACHE=0.21.0
 SYMBOLS=${SYMBOLS:-1}
+[[ $SYMBOLS =~ ^[012]$ ]] || { echo "SYMBOLS must be 0, 1 or 2" >&2; exit 2; }
 D3DC_SHA256=3e56c1a0867aa04cbca948b3664fcac5d51275865cd044a45a3fd6ce636ee914
-# every download and input pinned here, never from a sums file beside the input (that would check a file against itself)
+# every download and input pinned here, never from a sums file beside the input (that would check a file against itself).
+# The exceptions, fetched by Chromium's own scripts by revision over TLS: clang (update.py), Rust (update_rust.py) and the
+# sysroot (install-sysroot.py, which checks its own sha256 list); rc is checked against the source's rc.sha1.
 CHROMIUM_SHA256=660ab903396da3b8fbcbf3a19cc14843ba50925aeb4a2ec9d7d0885cfa94d6a6  # chromium-$V-lite.tar.xz
 NODE_SHA256=bdebee276e58d0ef5448f3d5ac12c67daa963dd5e0a9bb621a53d1cefbc852fd      # node-v$NODE-linux-x64.tar.xz
 SCCACHE_SHA256=178e37c0b0d48f8f95f72b6ea9e1f2c1327be93822dc98de36d25c851dc65c80   # sccache-v$SCCACHE-x86_64-unknown-linux-musl.tar.gz
 STOCK_FILES_SHA256=6e548ea1d878c2b0c6e0113f8e6ea8de98996c8ca157c859374081c58ef37a59  # /w/in/stock-files.txt of stock $V-1.1
 TS_SHA256=7ecad6f67377e831856367ab062ef394f21506a611405bf8ac0ff039348637d3        # typescript-linux-x64.tgz v$TS
-ESBUILD_SHA256=9573bb2233aab0f9ea7647d5cca9726113cc1768de61d66b17267f4db84488f6   # @esbuild/linux-x64 $ESBUILD (= npm's integrity)
+ESBUILD_SHA256=9573bb2233aab0f9ea7647d5cca9726113cc1768de61d66b17267f4db84488f6   # @esbuild/linux-x64 $ESBUILD (the tarball whose sha512 is npm's integrity)
+ESBUILD_JS_SHA256=e045f94c235c7adc50e77ba2a579c7bec41b496b6b47c3a7845f7c1e19959a88  # esbuild $ESBUILD, the JS package (sha512 = npm's integrity)
 DBGENG_SHA256=875678516f9ceed4a1c8b9b106d165106fcaa38723ad7c584c47b95b231600de    # microsoft.debugging.platform.dbgeng $DBGENG
 # the ci-cache inputs: the msvc tarball (built once from Microsoft's downloads) and the win64 PGO profile. The sums are
 # filled here, in a reviewed commit, from the copy the fix-1 build verified (read once from inside Hetzner: ci-cache
@@ -33,14 +36,19 @@ mkdir -p $W/st $W/dl $OUT
 # stamps: <step>.done holds the step's place in ORDER; a step that runs again clears every later stamp, and stamps made
 # for another version, commit set or pin set are all cleared (a reused /w never keeps a step built from other inputs)
 ORDER="pkgs source msvc uw prune tlb windeps patches toolchains domsub hosttools vsfiles pgo sccache gn smoke ninja package"
-KEY="$V $UW_COMMIT $U_COMMIT $OURS_COMMIT $CHROMIUM_SHA256 $MSVC_SHA256 $PGO_SHA256"
-if [ -f $W/st/KEY ] && [ "$(cat $W/st/KEY)" != "$KEY" ]; then echo "the inputs changed since the stamps were made: every step again"; find $W/st -maxdepth 1 -type f -delete; fi
+# every input that changes what a step makes: the version, the commits, each pin and SYMBOLS
+KEY="$V $UW_COMMIT $U_COMMIT $OURS_COMMIT $SYMBOLS $NODE $TS $ESBUILD $DBGENG $SCCACHE $CHROMIUM_SHA256 $NODE_SHA256 $SCCACHE_SHA256 $STOCK_FILES_SHA256 $TS_SHA256 $ESBUILD_SHA256 $ESBUILD_JS_SHA256 $DBGENG_SHA256 $D3DC_SHA256 $MSVC_SHA256 $PGO_FILE $PGO_SHA256"
+# a /w with stamps but no KEY (made before KEY existed) is a change too
+if [ "$(cat $W/st/KEY 2>/dev/null || true)" != "$KEY" ]; then echo "the inputs changed since the stamps were made (or no KEY): every step again"; find $W/st -maxdepth 1 -type f -delete; fi
 echo "$KEY" > $W/st/KEY
 idx() { local i=0 n; for n in $ORDER; do i=$((i+1)); [ "$n" = "$1" ] && { echo $i; return; }; done; echo "unknown step $1" >&2; exit 2; }
 step() {
   [ -f $W/st/$1.done ] && return 1
   local me f; me=$(idx "$1"); echo "=== $1 $(date -u +%T)"
-  for f in $W/st/*.done; do [ -f "$f" ] && [ "$(cat "$f")" -gt "$me" ] && { echo "  clears ${f##*/}"; rm -f "$f"; }; done
+  for f in $W/st/*.done; do
+    [ -f "$f" ] || continue
+    n=$(cat "$f"); if ! [[ $n =~ ^[0-9]+$ ]] || [ "$n" -gt "$me" ]; then echo "  clears ${f##*/}"; rm -f "$f"; fi
+  done
   return 0
 }
 done_() { idx "$1" > $W/st/$1.done; }
@@ -48,7 +56,6 @@ export DEBIAN_FRONTEND=noninteractive
 if step pkgs; then
   apt-get update -q && apt-get install -yq git python3 python3-venv msitools e2fsprogs xz-utils zstd ninja-build gperf bison flex \
     pkg-config curl ca-certificates p7zip-full unzip build-essential rsync npm golang clang-format clang lld python3-pip >/dev/null
-  npm -g install esbuild@$ESBUILD >/dev/null
   done_ pkgs; fi
 if step source; then
   cd $W && curl -fsSLo chromium-$V-lite.tar.xz https://commondatastorage.googleapis.com/chromium-browser-official/chromium-$V-lite.tar.xz
@@ -73,7 +80,7 @@ if step tlb; then
   T=chromium-$V; sed "s#^#$T/#" $W/st/tlb.list > $W/st/tlb.members
   rm -rf $W/st/tlbx && mkdir -p $W/st/tlbx && tar -xJf $W/chromium-$V-lite.tar.xz -C $W/st/tlbx -T $W/st/tlb.members
   (cd $W/st/tlbx/$T && find . -name '*.tlb' -exec cp --parents {} $S/ \;)
-  n=$(find $W/st/tlbx -name '*.tlb' | wc -l); want=$(wc -l < $W/st/tlb.list); echo "tlb restored: $n of $want"
+  n=0; while read -r t; do [ -f "$S/$t" ] && n=$((n+1)); done < $W/st/tlb.list; want=$(wc -l < $W/st/tlb.list); echo "tlb restored: $n of $want"
   [ "$want" -gt 0 ] && [ "$n" = "$want" ] || { echo "tlb: $n of $want restored" >&2; exit 2; }
   done_ tlb; fi
 if step windeps; then
@@ -102,7 +109,8 @@ if step toolchains; then
   python3 $S/tools/rust/update_rust.py          # Google's Rust (with cc_bindings_from_rs); rustup's stable fails bytemuck
   python3 $S/build/linux/sysroot_scripts/install-sysroot.py --arch=amd64
   R=$S/build/toolchain/win/rc/linux64; curl -fsSLo $R/rc https://storage.googleapis.com/chromium-browser-clang/rc/"$(cat $R/rc.sha1)"
-  echo "$(cat $R/rc.sha1)  $R/rc" | sha1sum -c && chmod +x $R/rc
+  echo "$(cat $R/rc.sha1)  $R/rc" | sha1sum -c
+  chmod +x $R/rc
   done_ toolchains; fi
 if step domsub; then python3 $U/utils/domain_substitution.py apply -r $U/domain_regex.list -f $U/domain_substitution.list $S; done_ domsub; fi
 CB=$S/third_party/llvm-build/Release+Asserts/bin; export CC=$CB/clang CXX=$CB/clang++ AR=$CB/llvm-ar NM=$CB/llvm-nm LLVM_BIN=$CB
@@ -114,14 +122,22 @@ if step hosttools; then
   curl -fsSLo ts.tgz https://github.com/microsoft/TypeScript/releases/download/v$TS/typescript-linux-x64.tgz
   echo "$TS_SHA256  ts.tgz" | sha256sum -c
   T=$S/third_party/typescript/linux-amd64/src; rm -rf $T && mkdir -p $T && tar -C $T --strip-components=1 -xzf ts.tgz
-  sed "s#typescript/windows-amd64#typescript/linux-amd64#g" $UW/patches/ungoogled-chromium/windows/windows-fix-typescript-lib-dom.patch | patch -p1 -d $S --no-backup-if-mismatch -s
+  sed "s#typescript/windows-amd64#typescript/linux-amd64#g" $UW/patches/ungoogled-chromium/windows/windows-fix-typescript-lib-dom.patch > $W/st/lib-dom.patch
+  grep -q typescript/linux-amd64 $W/st/lib-dom.patch || { echo "lib-dom: the patch no longer names typescript/windows-amd64" >&2; exit 2; }
+  patch -p1 -d $S --no-backup-if-mismatch -s < $W/st/lib-dom.patch
   curl -fsSLo esb.tgz https://registry.npmjs.org/@esbuild/linux-x64/-/linux-x64-$ESBUILD.tgz
   echo "$ESBUILD_SHA256  esb.tgz" | sha256sum -c
   T=$S/third_party/devtools-frontend/src/third_party/esbuild; mkdir -p $T && tar -C $T --strip-components=1 -xzf esb.tgz && cp $T/bin/esbuild $T/esbuild
-  rm -rf $S/third_party/devtools-frontend/src/node_modules/esbuild && ln -s "$(npm root -g)/esbuild" $S/third_party/devtools-frontend/src/node_modules/esbuild
+  # devtools' node_modules/esbuild is the pinned JS package with the pinned binary beside it - never npm's registry at
+  # build time and never its install script (which would fetch a binary of its own)
+  curl -fsSLo esbjs.tgz https://registry.npmjs.org/esbuild/-/esbuild-$ESBUILD.tgz
+  echo "$ESBUILD_JS_SHA256  esbjs.tgz" | sha256sum -c
+  M=$S/third_party/devtools-frontend/src/node_modules; rm -rf $M/esbuild $M/@esbuild/linux-x64
+  mkdir -p $M/esbuild $M/@esbuild/linux-x64 && tar -C $M/esbuild --strip-components=1 -xzf esbjs.tgz && tar -C $M/@esbuild/linux-x64 --strip-components=1 -xzf esb.tgz
   mkdir -p $S/third_party/gperf/cipd/bin && ln -sf "$(command -v gperf)" $S/third_party/gperf/cipd/bin/gperf
   mkdir -p $S/third_party/dawn/tools/golang/linux-amd64/bin && ln -sf "$(command -v go)" $S/third_party/dawn/tools/golang/linux-amd64/bin/go
   mkdir -p $S/buildtools/linux64-format && ln -sf "$(command -v clang-format)" $S/buildtools/linux64-format/clang-format
+  grep -q "'gn.exe'" $S/tools/gn/bootstrap/bootstrap.py || { echo "bootstrap.py no longer names 'gn.exe'" >&2; exit 2; }
   sed -i "s/'gn.exe'/'gn'/g" $S/tools/gn/bootstrap/bootstrap.py
   done_ hosttools; fi
 if step vsfiles; then
@@ -174,10 +190,21 @@ if [ -f /dev/shm/sccache.env ] && [ ! -f $W/st/sccache-off ]; then
   # the trace off while the credentials are read: set -x would print every SCCACHE_WEBDAV_* assignment into the log
   # (secret-read: begin/end mark the only place a secret is read; test-secret-trace.sh runs it with a seeded value)
   # secret-read: begin
-  { set +x; } 2>/dev/null; set -a; . /dev/shm/sccache.env; set +a; set -x
+  # the file is parsed, never sourced (nothing in it runs, no error echoes a line); only the SCCACHE_WEBDAV_* names are
+  # taken, and they reach the sccache server alone: nothing is exported, so ninja and the compilers never see them
+  { set +x; } 2>/dev/null
+  ccenv=()
+  while IFS= read -r l || [ -n "$l" ]; do
+    [[ $l =~ ^(SCCACHE_WEBDAV_(ENDPOINT|USERNAME|PASSWORD|KEY_PREFIX))=(.*)$ ]] || continue
+    n=${BASH_REMATCH[1]}; v=${BASH_REMATCH[3]}
+    if [[ $v =~ ^\"(.*)\"$ || $v =~ ^\'(.*)\'$ ]]; then v=${BASH_REMATCH[1]}; fi
+    ccenv+=("$n=$v")
+  done < /dev/shm/sccache.env 2>/dev/null
+  SCCACHE_IDLE_TIMEOUT=0 SCCACHE_DIRECT=false env "${ccenv[@]}" sccache --start-server >/dev/null 2>&1 || true
+  ccenv=(); unset l n v; set -x
   # secret-read: end
   export SCCACHE_IDLE_TIMEOUT=0 SCCACHE_DIRECT=false
-  sccache --start-server >/dev/null 2>&1 || true; WRAP=sccache
+  WRAP=sccache
 fi
 # args.gn is written every run (SYMBOLS and sccache may differ between runs on one /w)
 if true; then
@@ -200,6 +227,8 @@ if [ -n "$WRAP" ] && step smoke; then
   done_ smoke; fi
 # snapshot_blob.bin: a cross build cannot run the target v8_context_snapshot_generator, so V8 uses its plain startup
 # snapshot, which chrome needs beside chrome.exe; build it by name (the 2026-12-17 crash: 'Error loading V8 startup snapshot file')
+# the final args.gn (SYMBOLS, sccache on or off) differs from the one ninja built with: build and package again
+a=$(sha256sum < out/Default/args.gn); if [ "$(cat $W/st/args.sha 2>/dev/null || true)" != "$a" ]; then rm -f $W/st/ninja.done $W/st/package.done; echo "$a" > $W/st/args.sha; fi
 if step ninja; then time ninja -C out/Default chrome snapshot_blob.bin; done_ ninja; fi
 # d3dcompiler_47.dll: Chromium's copy step takes it from the SDK's Redist/D3D (in the toolchain tarball); target chrome
 # alone does not run it, so build it by name; the pinned stock copy is the fallback only
@@ -207,7 +236,8 @@ if [ ! -f out/Default/d3dcompiler_47.dll ]; then ninja -C out/Default d3dcompile
 if [ ! -f out/Default/d3dcompiler_47.dll ] && [ -f "$W/vs/vs_files/Windows Kits/10/Redist/D3D/x64/d3dcompiler_47.dll" ]; then
   cp "$W/vs/vs_files/Windows Kits/10/Redist/D3D/x64/d3dcompiler_47.dll" out/Default/; fi
 if [ ! -f out/Default/d3dcompiler_47.dll ]; then
-  echo "$D3DC_SHA256  $IN/d3dcompiler_47.dll" | sha256sum -c && cp $IN/d3dcompiler_47.dll out/Default/; fi
+  echo "$D3DC_SHA256  $IN/d3dcompiler_47.dll" | sha256sum -c
+  cp $IN/d3dcompiler_47.dll out/Default/; fi
 [ -n "$WRAP" ] && sccache --show-stats > $OUT/sccache.stats 2>&1 || true
 if step package; then
   echo "$STOCK_FILES_SHA256  $IN/stock-files.txt" | sha256sum -c

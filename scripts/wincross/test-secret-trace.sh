@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # test-secret-trace.sh - build.sh runs under set -x, so a secret read with the trace on lands in the build log.
 # Checks: (1) the block between '# secret-read: begin' and '# secret-read: end', run under set -euxo pipefail with a
-# seeded sccache.env, prints the seeded value nowhere; (2) no line outside that block reads /dev/shm (source, ., cat,
+# seeded sccache.env, prints the seeded value nowhere, hands the credentials to the sccache server only and runs
+# nothing from the file; (2) no line outside that block reads /dev/shm (source, ., cat,
 # <) or names a *PASSWORD*/*TOKEN*/*SECRET* variable; (3) the build does not print its environment (env, set,
 # printenv, declare -p, export -p).
 set -uo pipefail
@@ -11,10 +12,17 @@ T="$(mktemp -d)"; trap 'rm -rf -- "$T"' EXIT
 
 block="$(sed -n '/# secret-read: begin/,/# secret-read: end/p' "$B")"
 [ "$(grep -c '# secret-read: begin' "$B")" = 1 ] && [ -n "$block" ] && ok "one secret-read block" || bad "one secret-read block"
-printf 'SCCACHE_WEBDAV_PASSWORD=SEEDED-9f3a\nSCCACHE_WEBDAV_USERNAME=user\n' > "$T/sccache.env"
+# a stub sccache records the environment it was started with; a line that would run code if sourced must not run
+mkdir -p "$T/bin"; printf '#!/bin/sh\nenv > "%s/sccache.env.seen"\n' "$T" > "$T/bin/sccache"; chmod +x "$T/bin/sccache"
+printf 'SCCACHE_WEBDAV_PASSWORD=SEEDED-9f3a\nSCCACHE_WEBDAV_USERNAME="user"\nOTHER=x\nSCCACHE_WEBDAV_KEY_PREFIX=$(touch %s/ran)\n' "$T" > "$T/sccache.env"
 run="${block//\/dev\/shm\/sccache.env/$T/sccache.env}"
-bash -c "set -euxo pipefail; $run"$'\n'"{ set +x; } 2>/dev/null; test \"\$SCCACHE_WEBDAV_PASSWORD\" = SEEDED-9f3a" > "$T/out" 2>&1; rc=$?
-[ "$rc" = 0 ] && ok "the block reads the env" || bad "the block reads the env (rc $rc)"
+PATH="$T/bin:$PATH" bash -c "set -euxo pipefail; $run"$'\n'"{ set +x; } 2>/dev/null; env > \"$T/after.env\"" > "$T/out" 2>&1; rc=$?
+[ "$rc" = 0 ] && ok "the block runs under set -euxo pipefail" || bad "the block runs under set -euxo pipefail (rc $rc)"
+grep -qx 'SCCACHE_WEBDAV_PASSWORD=SEEDED-9f3a' "$T/sccache.env.seen" 2>/dev/null && grep -qx 'SCCACHE_WEBDAV_USERNAME=user' "$T/sccache.env.seen" \
+  && ok "the sccache server is started with the credentials" || bad "the sccache server is started with the credentials"
+grep -q '^OTHER=' "$T/sccache.env.seen" 2>/dev/null && bad "a name other than SCCACHE_WEBDAV_* is taken" || ok "only SCCACHE_WEBDAV_* names are taken"
+[ -e "$T/ran" ] && bad "the env file's text ran as code" || ok "the env file is parsed, never run"
+grep -q 'SCCACHE_WEBDAV_' "$T/after.env" && bad "a credential stays in the build's environment" || ok "no credential is left in the build's environment"
 grep -q SEEDED-9f3a "$T/out" && bad "the seeded value reached the trace" || ok "the seeded value is not in the trace"
 
 outside="$(sed '/# secret-read: begin/,/# secret-read: end/d' "$B" | grep -v '^\s*#')"
@@ -23,6 +31,6 @@ if [ -n "$shm" ]; then
     bad "/dev/shm is read outside the block: $(head -n 2 <<< "$shm")"
 else ok "/dev/shm only tested for, never read, outside the block"; fi
 if grep -qE '\$\{?[A-Z_]*(PASSWORD|TOKEN|SECRET)' <<< "$outside"; then bad "a secret variable is expanded outside the block"; else ok "no secret variable expanded outside the block"; fi
-if grep -qE '(^|[;&|[:space:]])(env|printenv|declare -p|export -p|set)[[:space:]]*($|[;&|>])' <<< "$outside"; then bad "the build prints its environment"; else ok "the build never prints its environment"; fi
+if grep -qE '(^|[;&|[:space:]])(env|printenv|declare -p|export -p|set)[[:space:]]*($|[;&|>])|env -0|/proc/[^ ]*/environ' <<< "$outside"; then bad "the build prints its environment"; else ok "the build never prints its environment"; fi
 
 echo "$FAILS failure(s)"; [ "$FAILS" -eq 0 ]
