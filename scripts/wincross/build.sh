@@ -52,6 +52,13 @@ step() {
   return 0
 }
 done_() { idx "$1" > $W/st/$1.done; }
+# sccache's --show-stats after the smoke build: it wrote to the WebDAV cache (opendal prints the scheme in lower case:
+# 'Cache location  webdav, name: ...'), compiled something, wrote without errors and cached nearly every call.
+# test-smoke-stats.sh runs it on a real WebDAV run's stats (testdata/)
+smoke_ok() {
+  grep -qiE '^Cache location[[:space:]]+webdav,' "$1" &&
+  awk '/^Compilations /{c=$2} /^Cache write errors/{e=$4} /^Non-cacheable calls/{n=$3} /^Average cache write/{a=$4} END{exit !(c>0 && e==0 && a>0 && n<c/10)}' "$1"
+}
 export DEBIAN_FRONTEND=noninteractive
 if step pkgs; then
   apt-get update -q && apt-get install -yq git python3 python3-venv msitools e2fsprogs xz-utils zstd ninja-build gperf bison flex \
@@ -196,7 +203,8 @@ if [ -f /dev/shm/sccache.env ] && [ ! -f $W/st/sccache-off ]; then
   # (secret-read: begin/end mark the only place a secret is read; test-secret-trace.sh runs it with a seeded value)
   # secret-read: begin
   # the file is parsed, never sourced (nothing in it runs, no error echoes a line); only the SCCACHE_WEBDAV_* names are
-  # taken, and they reach the sccache server alone: nothing is exported, so ninja and the compilers never see them
+  # taken, and they reach the sccache server alone: exported only inside the subshell that execs it, so ninja and the
+  # compilers never see them
   { set +x; } 2>/dev/null
   # a CRLF line end and an 'export ' prefix are taken; ENDPOINT, USERNAME and PASSWORD must all be there (a missing
   # one is named, never a value), else the build goes on without sccache. The values reach sccache through the
@@ -235,8 +243,7 @@ if step gn; then ./tools/gn/bootstrap/bootstrap.py -o out/Default/gn --skip-gene
 if [ -n "$WRAP" ] && step smoke; then
   # sccache against ci-cache's WebDAV: base (~2,900 steps) must write to the cache without errors, else the build goes on without it
   # the stats must name the WebDAV cache: a server that came up without it caches on the local disk
-  if timeout 900 ninja -C out/Default base && sccache --show-stats > $W/st/smoke.stats 2>&1 && grep -q WebDAV $W/st/smoke.stats && \
-     awk '/^Compilations /{c=$2} /^Cache write errors/{e=$4} /^Non-cacheable calls/{n=$3} /^Average cache write/{a=$4} END{exit !(c>0 && e==0 && a>0 && n<c/10)}' $W/st/smoke.stats; then echo SCCACHE-OK
+  if timeout 900 ninja -C out/Default base && sccache --show-stats > $W/st/smoke.stats 2>&1 && smoke_ok $W/st/smoke.stats; then echo SCCACHE-OK
   else echo SCCACHE-DROPPED; cat $W/st/smoke.stats || true; touch $W/st/sccache-off; sed -i '/^cc_wrapper=/d' out/Default/args.gn; ./out/Default/gn gen out/Default; fi
   done_ smoke; fi
 # snapshot_blob.bin: a cross build cannot run the target v8_context_snapshot_generator, so V8 uses its plain startup
@@ -285,6 +292,6 @@ PY
   cp out/Default/args.gn $OUT/args.gn
   for p in chrome.dll.pdb chrome.exe.pdb chrome_elf.dll.pdb; do if [ -f out/Default/$p ]; then zstd -q -T0 -10 -f out/Default/$p -o $OUT/$p.zst; fi; done
   # SYMBOLS=0 makes no PDBs: list what is there, never a literal *.zst
-  cd $OUT && shopt -s nullglob && sha256sum ./*.zip ./*.zst args.gn > SHA256SUMS && shopt -u nullglob
+  cd $OUT && shopt -s nullglob && sha256sum -- *.zip *.zst args.gn > SHA256SUMS && shopt -u nullglob
   done_ package; fi
 echo WINCROSS-DONE
