@@ -1,7 +1,7 @@
 #!/bin/bash
 # wincross: ungoogled-chromium for Windows x64 cross-built on a Linux (Ubuntu 26.04) server.
 # One recipe with the first cross-build's hand fixes folded in (docs/windows-cross-build.md).
-# Inputs placed beforehand: /w/in/msvc-toolchain-158.tar.zst and /w/in/*.profdata (from ci-cache), /w/in/stock-files.txt
+# Inputs placed beforehand: /w/in/msvc-toolchain-158.tar.zst and /w/in/<PGO_FILE> (from ci-cache, sha256 pinned below), /w/in/stock-files.txt
 # (stock ungoogled-chromium's zip listing, path TAB size), /w/in/d3dcompiler_47.dll (a fallback only: Microsoft's
 # redistributable from stock's zip, Authenticode-verified, sha256 pinned below; the SDK's Redist/D3D comes first), optional
 # /dev/shm/sccache.env (SCCACHE_WEBDAV_* lines; RAM only). Each step leaves a stamp in /w/st so a rerun resumes.
@@ -12,6 +12,16 @@ OURS_COMMIT=a29c95a323bff5082dc7674d71b7d6a4a575a11b   # the same as the first b
 NODE=24.12.0; TS=7.0.2; ESBUILD=0.28.2; DBGENG=20260319.1511.0; SCCACHE=0.21.0
 SYMBOLS=${SYMBOLS:-1}
 D3DC_SHA256=3e56c1a0867aa04cbca948b3664fcac5d51275865cd044a45a3fd6ce636ee914
+# every download and input pinned here, never from a sums file beside the input (that would check a file against itself)
+TS_SHA256=7ecad6f67377e831856367ab062ef394f21506a611405bf8ac0ff039348637d3        # typescript-linux-x64.tgz v$TS
+ESBUILD_SHA256=9573bb2233aab0f9ea7647d5cca9726113cc1768de61d66b17267f4db84488f6   # @esbuild/linux-x64 $ESBUILD (= npm's integrity)
+DBGENG_SHA256=875678516f9ceed4a1c8b9b106d165106fcaa38723ad7c584c47b95b231600de    # microsoft.debugging.platform.dbgeng $DBGENG
+# the ci-cache inputs: the msvc tarball (built once from Microsoft's downloads) and the win64 PGO profile. The sums are
+# filled here, in a reviewed commit, from the copy the fix-1 build verified (read once from inside Hetzner: ci-cache
+# answers nowhere else); while empty the build refuses to start.
+MSVC_SHA256=; PGO_FILE=; PGO_SHA256=
+[[ $MSVC_SHA256 =~ ^[0-9a-f]{64}$ && $PGO_SHA256 =~ ^[0-9a-f]{64}$ && $PGO_FILE =~ ^[A-Za-z0-9._-]+\.profdata$ ]] \
+  || { echo "MSVC_SHA256, PGO_FILE and PGO_SHA256 are not pinned in this script yet (docs/windows-cross-build.md)" >&2; exit 2; }
 mkdir -p $W/st $W/dl $OUT
 step() { [ -f $W/st/$1 ] && return 1; echo "=== $1 $(date -u +%T)"; return 0; }
 done_() { touch $W/st/$1; }
@@ -28,7 +38,7 @@ if step source; then
   rm -rf $S && mkdir -p $S && tar -C $S --strip-components=1 -xJf chromium-$V-lite.tar.xz
   done_ source; fi
 if step msvc; then
-  cd $IN && grep -E 'msvc-toolchain-158.tar.zst|\.profdata' TOOLCHAIN.SHA256SUMS | sha256sum -c
+  cd $IN && printf '%s  %s\n' "$MSVC_SHA256" msvc-toolchain-158.tar.zst "$PGO_SHA256" "$PGO_FILE" | sha256sum -c
   tar -I zstd -xf $IN/msvc-toolchain-158.tar.zst -C $W && test -d $W/msvc/VC
   done_ msvc; fi
 if step uw; then
@@ -84,9 +94,11 @@ if step hosttools; then
   curl -fsSL https://nodejs.org/dist/v$NODE/SHASUMS256.txt | grep " node-v$NODE-linux-x64.tar.xz$" | sha256sum -c
   T=$S/third_party/node/linux/node-linux-x64; rm -rf $T && mkdir -p $T && tar -C $T --strip-components=1 -xJf node-v$NODE-linux-x64.tar.xz
   curl -fsSLo ts.tgz https://github.com/microsoft/TypeScript/releases/download/v$TS/typescript-linux-x64.tgz
+  echo "$TS_SHA256  ts.tgz" | sha256sum -c
   T=$S/third_party/typescript/linux-amd64/src; rm -rf $T && mkdir -p $T && tar -C $T --strip-components=1 -xzf ts.tgz
   sed "s#typescript/windows-amd64#typescript/linux-amd64#g" $UW/patches/ungoogled-chromium/windows/windows-fix-typescript-lib-dom.patch | patch -p1 -d $S --no-backup-if-mismatch -s
   curl -fsSLo esb.tgz https://registry.npmjs.org/@esbuild/linux-x64/-/linux-x64-$ESBUILD.tgz
+  echo "$ESBUILD_SHA256  esb.tgz" | sha256sum -c
   T=$S/third_party/devtools-frontend/src/third_party/esbuild; mkdir -p $T && tar -C $T --strip-components=1 -xzf esb.tgz && cp $T/bin/esbuild $T/esbuild
   rm -rf $S/third_party/devtools-frontend/src/node_modules/esbuild && ln -s "$(npm root -g)/esbuild" $S/third_party/devtools-frontend/src/node_modules/esbuild
   mkdir -p $S/third_party/gperf/cipd/bin && ln -sf "$(command -v gperf)" $S/third_party/gperf/cipd/bin/gperf
@@ -119,12 +131,14 @@ json.dump({'path': v, 'version': '2026', 'win_sdk': v + '/Windows Kits/10', 'wdk
 PY
   # dbghelp/dbgcore are not in the VS manifest: NuGet's DbgEng package, pinned
   mkdir -p $W/dl/dbg && cd $W/dl/dbg && curl -fsSLo dbgeng.nupkg https://api.nuget.org/v3-flatcontainer/microsoft.debugging.platform.dbgeng/$DBGENG/microsoft.debugging.platform.dbgeng.$DBGENG.nupkg
+  echo "$DBGENG_SHA256  dbgeng.nupkg" | sha256sum -c
   rm -rf x && unzip -qo dbgeng.nupkg -d x
   K2="$V2/Windows Kits/10/Debuggers"; for a in x64:amd64 x86:x86 arm64:arm64; do mkdir -p "$K2/${a%%:*}"; cp x/content/${a##*:}/dbg*.dll "$K2/${a%%:*}/"; done
   done_ vsfiles; fi
 mountpoint -q $W/vs || mount -o loop $W/vs.img $W/vs
 if step pgo; then
-  f=$(cat $S/chrome/build/win64.pgo.txt); test -f "$IN/$f" && mkdir -p $S/chrome/build/pgo_profiles && cp "$IN/$f" $S/chrome/build/pgo_profiles/
+  f=$(cat $S/chrome/build/win64.pgo.txt); [ "$f" = "$PGO_FILE" ] || { echo "the source names PGO profile $f, the pin is $PGO_FILE" >&2; exit 2; }
+  test -f "$IN/$f" && mkdir -p $S/chrome/build/pgo_profiles && cp "$IN/$f" $S/chrome/build/pgo_profiles/
   done_ pgo; fi
 if step sccache; then
   if [ -f /dev/shm/sccache.env ]; then
@@ -135,7 +149,9 @@ if step sccache; then
   done_ sccache; fi
 WRAP=""
 if [ -f /dev/shm/sccache.env ] && [ ! -f $W/st/sccache-off ]; then
-  set -a; . /dev/shm/sccache.env; set +a; export SCCACHE_IDLE_TIMEOUT=0 SCCACHE_DIRECT=false
+  # the trace off while the credentials are read: set -x would print every SCCACHE_WEBDAV_* assignment into the log
+  { set +x; } 2>/dev/null; set -a; . /dev/shm/sccache.env; set +a; set -x
+  export SCCACHE_IDLE_TIMEOUT=0 SCCACHE_DIRECT=false
   sccache --start-server >/dev/null 2>&1 || true; WRAP=sccache
 fi
 if step args; then

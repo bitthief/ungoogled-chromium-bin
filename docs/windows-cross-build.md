@@ -6,13 +6,17 @@ Linux server (Ubuntu 26.04, root), instead of a Windows build machine. It is one
 
 ## Inputs, placed before the run
 - `/w/in/msvc-toolchain-158.tar.zst` - the MSVC toolchain and Windows SDK as Chromium's `vs_toolchain` packs them
-  (made once on a Windows machine), with `/w/in/TOOLCHAIN.SHA256SUMS` naming it and the PGO profile.
-- `/w/in/*.profdata` - the PGO profile for the version built.
+  (made once on a Windows machine); its sha256 is `MSVC_SHA256` in the script.
+- `/w/in/<PGO_FILE>` - the PGO profile the source's `chrome/build/win64.pgo.txt` names; `PGO_FILE` and `PGO_SHA256` in
+  the script. Every input and download is pinned in the script itself, never checked against a sums file beside it;
+  while the three are empty the build refuses to start (they are filled in a reviewed commit from the copy the
+  fix-1 build verified, read from inside Hetzner, where ci-cache answers).
 - `/w/in/stock-files.txt` - the file list of the stock ungoogled-chromium zip of the same version (`path<TAB>size`);
   the package step refuses a zip that lacks a stock file.
 - `/w/in/d3dcompiler_47.dll` - a fallback only (Microsoft's redistributable, sha256 pinned in the script); the SDK's
   `Redist/D3D/x64` copy comes first.
-- Optional: `/dev/shm/sccache.env` with `SCCACHE_WEBDAV_*` lines (RAM only) - sccache over WebDAV. With it on,
+- Optional: `/dev/shm/sccache.env` with `SCCACHE_WEBDAV_*` lines (RAM only; read with the trace off, so the password
+  never reaches the build log) - sccache over WebDAV. With it on,
   `use_clang_modules=false` is set (a modules compile is not cacheable), and a smoke compile must show cache writes
   before the full build uses it.
 - `SYMBOLS=1` (the default) keeps `symbol_level=1` and ships the PDBs zstd-compressed beside the zip; the zip itself is
