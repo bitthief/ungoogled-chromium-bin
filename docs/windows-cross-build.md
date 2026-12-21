@@ -5,20 +5,17 @@ Linux server (Ubuntu 26.04, root), instead of a Windows build machine. It is one
 `/w/st`, so a rerun after a failure resumes where it stopped. A step that runs again clears the stamps of every later
 step, and a change of version, commits, tool versions, pins or `SYMBOLS` (0, 1 or 2) clears them all, as does a `/w`
 with stamps and no KEY file, so a reused `/w` never keeps a step built from other inputs; a final `args.gn` that differs
-from the last build's (sccache on or off) builds and packages again. Our patch set is `OURS_COMMIT`, required:
+from the last build's (sccache on or off) builds and packages again. A change to the recipe itself is not in KEY: clear the stamps of the steps it alters by
+hand (`rm /w/st/<step>.done`). Our patch set is `OURS_COMMIT`, required:
 `OURS_COMMIT=<full sha> bash build.sh`.
 
 ## Inputs, placed before the run
 - `/w/in/msvc-toolchain-158.tar.zst` - the MSVC toolchain and Windows SDK as Chromium's `vs_toolchain` packs them
   (made once on a Windows machine); its sha256 is `MSVC_SHA256` in the script.
 - `/w/in/<PGO_FILE>` - the PGO profile the source's `chrome/build/win64.pgo.txt` names; `PGO_FILE` and `PGO_SHA256` in
-  the script. Every input and download is pinned in the script itself, never checked against a sums file beside it
-(devtools' `node_modules/esbuild` too: the JS package and its linux-x64 binary from npm's registry by sha256, never
-npm's install script); the exceptions are what Chromium's own scripts fetch by revision over TLS - clang
-(`update.py`), Rust (`update_rust.py`) and the sysroot (`install-sysroot.py`, against its own sha256 list) - and `rc`,
-checked against the source's `rc.sha1`;
-  while the three are empty the build refuses to start (they are filled in a reviewed commit from the copy the
-  fix-1 build verified, read from inside Hetzner, where ci-cache answers).
+  the script. While `MSVC_SHA256`, `PGO_FILE` and `PGO_SHA256` are empty the build refuses to start (they are filled in
+  a reviewed commit from the copy the fix-1 build verified, read from inside Hetzner, where ci-cache answers).
+
 - `/w/in/stock-files.txt` - the file list of the stock ungoogled-chromium zip of the same version, one line per file:
   its path below the zip's top folder (`chrome.exe`, `locales/en-US.pak`), a TAB, its size in bytes; sha256 pinned in
   the script (`STOCK_FILES_SHA256`). The package step refuses a zip that lacks a stock file.
@@ -31,12 +28,20 @@ checked against the source's `rc.sha1`;
 - `SYMBOLS=1` (the default) keeps `symbol_level=1` and ships the PDBs zstd-compressed beside the zip; the zip itself is
   the same as a release build's.
 
+Every input and download is pinned in the script itself, never checked against a sums file beside it (devtools'
+`node_modules/esbuild` too: the JS package and its linux-x64 binary from npm's registry by sha256, never npm's install
+script). The exceptions are what Chromium's own scripts fetch by revision over TLS - clang (`update.py`), Rust
+(`update_rust.py`) and the sysroot (`install-sysroot.py`, against its own sha256 list) - and `rc`, checked against the
+source's `rc.sha1`.
+
 ## Secrets and the trace
 `build.sh` runs under `set -x`, so whatever it reads with the trace on is in the build log. The one place a secret is
 read is the block between `# secret-read: begin` and `# secret-read: end`, with the trace off. The env file is parsed
 there, never sourced (nothing in it runs, no error echoes a line), only its `SCCACHE_WEBDAV_*` names are taken, and they
 go to the sccache server's start alone: nothing is exported, so ninja, the compilers and every later child never hold
-them. Run
+them; the values reach sccache through a subshell's environment that execs it, never a command line. CRLF line
+ends and an `export ` prefix are taken; without ENDPOINT, USERNAME and PASSWORD the build says which name is missing and
+goes on without sccache, and the smoke check also wants the stats to name the WebDAV cache. Run
 `bash scripts/wincross/test-secret-trace.sh` before every build and after every change to the recipe: it runs that
 block with a seeded value and fails if the value reaches the trace, if the server does not get it, if it stays in the
 build's environment, if a line of the file runs, if `/dev/shm` is read anywhere else, if a

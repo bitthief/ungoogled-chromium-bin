@@ -14,15 +14,23 @@ block="$(sed -n '/# secret-read: begin/,/# secret-read: end/p' "$B")"
 [ "$(grep -c '# secret-read: begin' "$B")" = 1 ] && [ -n "$block" ] && ok "one secret-read block" || bad "one secret-read block"
 # a stub sccache records the environment it was started with; a line that would run code if sourced must not run
 mkdir -p "$T/bin"; printf '#!/bin/sh\nenv > "%s/sccache.env.seen"\n' "$T" > "$T/bin/sccache"; chmod +x "$T/bin/sccache"
-printf 'SCCACHE_WEBDAV_PASSWORD=SEEDED-9f3a\nSCCACHE_WEBDAV_USERNAME="user"\nOTHER=x\nSCCACHE_WEBDAV_KEY_PREFIX=$(touch %s/ran)\n' "$T" > "$T/sccache.env"
+# CRLF line ends and an 'export ' prefix are taken (a Windows-edited file)
+# (the quoted password last, so the block's last match is it: BASH_REMATCH must not keep it)
+printf 'SCCACHE_WEBDAV_ENDPOINT=https://cache.example/\r\nSCCACHE_WEBDAV_USERNAME=user\r\nOTHER=x\nSCCACHE_WEBDAV_KEY_PREFIX=$(touch %s/ran)\nexport SCCACHE_WEBDAV_PASSWORD="SEEDED-9f3a"\r\n' "$T" > "$T/sccache.env"
 run="${block//\/dev\/shm\/sccache.env/$T/sccache.env}"
-PATH="$T/bin:$PATH" bash -c "set -euxo pipefail; $run"$'\n'"{ set +x; } 2>/dev/null; env > \"$T/after.env\"" > "$T/out" 2>&1; rc=$?
+PATH="$T/bin:$PATH" bash -c "set -euxo pipefail; $run"$'\n'"{ set +x; } 2>/dev/null; env > \"$T/after.env\"; declare -p BASH_REMATCH >> \"$T/after.env\"" > "$T/out" 2>&1; rc=$?
 [ "$rc" = 0 ] && ok "the block runs under set -euxo pipefail" || bad "the block runs under set -euxo pipefail (rc $rc)"
 grep -qx 'SCCACHE_WEBDAV_PASSWORD=SEEDED-9f3a' "$T/sccache.env.seen" 2>/dev/null && grep -qx 'SCCACHE_WEBDAV_USERNAME=user' "$T/sccache.env.seen" \
   && ok "the sccache server is started with the credentials" || bad "the sccache server is started with the credentials"
 grep -q '^OTHER=' "$T/sccache.env.seen" 2>/dev/null && bad "a name other than SCCACHE_WEBDAV_* is taken" || ok "only SCCACHE_WEBDAV_* names are taken"
 [ -e "$T/ran" ] && bad "the env file's text ran as code" || ok "the env file is parsed, never run"
-grep -q 'SCCACHE_WEBDAV_' "$T/after.env" && bad "a credential stays in the build's environment" || ok "no credential is left in the build's environment"
+grep -q 'SCCACHE_WEBDAV_\|SEEDED-9f3a' "$T/after.env" && bad "a credential stays in the build's environment or BASH_REMATCH" || ok "no credential is left in the build's environment or BASH_REMATCH"
+grep -qE 'env "\$\{ccenv|sccache[^#]*"\$\{ccenv' <<< "$block" && bad "the credentials go on a command line" || ok "the credentials never go on a command line"
+# a file without the password: no server, the missing name said, no value
+rm -f "$T/sccache.env.seen"; printf 'SCCACHE_WEBDAV_ENDPOINT=https://cache.example/\nSCCACHE_WEBDAV_USERNAME=SEEDED-user\n' > "$T/sccache.env"
+PATH="$T/bin:$PATH" bash -c "set -euxo pipefail; $run" > "$T/out2" 2>&1
+[ ! -e "$T/sccache.env.seen" ] && grep -q 'lacks SCCACHE_WEBDAV_PASSWORD' "$T/out2" && ! grep -q SEEDED-user "$T/out2" \
+  && ok "a file without the password starts no server and names what is missing" || bad "a file without the password starts no server and names what is missing"
 grep -q SEEDED-9f3a "$T/out" && bad "the seeded value reached the trace" || ok "the seeded value is not in the trace"
 
 outside="$(sed '/# secret-read: begin/,/# secret-read: end/d' "$B" | grep -v '^\s*#')"
