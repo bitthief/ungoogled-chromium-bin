@@ -8,7 +8,7 @@ with stamps and no KEY file, so a reused `/w` never keeps a step built from othe
 from the last build's (sccache on or off) builds and packages again. A change to the recipe itself is not in KEY:
 clear the stamps of the steps it alters by hand (`rm /w/st/<step>.done`). Our patch set is `OURS_COMMIT`, required:
 `OURS_COMMIT=<full sha> bash build.sh`. The recipe's pins are 159.0.8154.112's: `OURS_COMMIT` is a commit whose patch set
-is for that version (after 8282e90; older ones are for 158).
+is for that version (after 8282e90; older ones are for 158); `OURS_URL` names another place to clone it from, such as a git bundle on the server.
 
 ## Inputs, placed before the run
 - `/w/in/msvc-toolchain-158.tar.zst` - the MSVC toolchain and Windows SDK as Chromium's `vs_toolchain` packs them

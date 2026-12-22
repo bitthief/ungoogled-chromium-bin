@@ -11,6 +11,7 @@ UW_COMMIT=605b889833622c8886334b148c7719ddaef1b856; U_COMMIT=f14b2da7fafc8546ae2
 # our patches' commit: a required parameter (OURS_COMMIT=<sha> bash build.sh), no default, so no build takes an old set
 OURS_COMMIT=${OURS_COMMIT:-}
 [[ $OURS_COMMIT =~ ^[0-9a-f]{40}$ ]] || { echo "OURS_COMMIT (the full commit sha of our patches) is required" >&2; exit 2; }
+OURS_URL=${OURS_URL:-https://github.com/bitthief/ungoogled-chromium-bin}   # or another place that holds the commit, a git bundle on the server
 NODE=24.12.0; TS=7.0.2; ESBUILD=0.28.2; DBGENG=20260319.1511.0; SCCACHE=0.21.0
 SYMBOLS=${SYMBOLS:-1}
 [[ $SYMBOLS =~ ^[012]$ ]] || { echo "SYMBOLS must be 0, 1 or 2" >&2; exit 2; }
@@ -82,7 +83,7 @@ if step uw; then
   rm -rf $UW; git clone -q https://github.com/ungoogled-software/ungoogled-chromium-windows $UW
   git -C $UW checkout -q $UW_COMMIT; git -C $UW submodule update --init -q
   test "$(git -C $U rev-parse HEAD)" = $U_COMMIT
-  git clone -q https://github.com/bitthief/ungoogled-chromium-bin $UW/_ours; git -C $UW/_ours checkout -q $OURS_COMMIT
+  git clone -q "$OURS_URL" $UW/_ours; git -C $UW/_ours checkout -q $OURS_COMMIT
   (cd $UW && python3 _ours/scripts/inject.py windows . "")
   done_ uw; fi
 if step prune; then python3 $U/utils/prune_binaries.py $S $U/pruning.list; done_ prune; fi
