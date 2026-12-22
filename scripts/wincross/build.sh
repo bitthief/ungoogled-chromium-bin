@@ -57,7 +57,7 @@ done_() { idx "$1" > $W/st/$1.done; }
 # test-smoke-stats.sh runs it on a real WebDAV run's stats (testdata/)
 smoke_ok() {
   grep -qiE '^Cache location[[:space:]]+webdav,' "$1" &&
-  awk '/^Compilations /{c=$2} /^Cache write errors/{e=$4} /^Non-cacheable calls/{n=$3} /^Average cache write/{a=$4} END{exit !(c>0 && e==0 && a>0 && n<c/10)}' "$1"
+  awk '/^Compilations /{c=$2} /^Cache write errors/{e=$4; se=1} /^Non-cacheable calls/{n=$3; sn=1} /^Average cache write/{a=$4} END{exit !(c>0 && se && e==0 && a>0 && sn && n<c/10)}' "$1"
 }
 export DEBIAN_FRONTEND=noninteractive
 if step pkgs; then

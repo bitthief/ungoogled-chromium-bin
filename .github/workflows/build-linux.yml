@@ -45,10 +45,10 @@ env:
   # empty for a push: groups.txt of the pushed commit decides
   UCB_GROUPS: ${{ inputs.groups }}
   ARCH: x86_64
-  # ungoogled-chromium-portablelinux 158.0.8127.107-1
-  UPSTREAM_SHA: f3ab338b327424bff81c5dcdfb228188a1f9ae8d
-  # its ungoogled-chromium submodule (158.0.8127.107-1)
-  UNGOOGLED_SHA: 643d2e496b5d3ba60edac287e2fd9a04c8d08dbf
+  # ungoogled-chromium-portablelinux 159.0.8154.112-1
+  UPSTREAM_SHA: ce17c04d895ea10bec896f9bad096842bae99fce
+  # its ungoogled-chromium submodule (159.0.8154.112-1)
+  UNGOOGLED_SHA: f14b2da7fafc8546ae2b303fcbb5df360ecb04a3
 
 jobs:
   prep:

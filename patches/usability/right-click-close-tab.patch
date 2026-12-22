@@ -6,7 +6,7 @@
 
 --- a/chrome/browser/ui/ui_features.cc
 +++ b/chrome/browser/ui/ui_features.cc
-@@ -258,6 +258,11 @@
+@@ -306,6 +306,11 @@
                     "mode",
                     "foreground");
  
@@ -20,7 +20,7 @@
  BASE_FEATURE(kProcessIsolationSettings, base::FEATURE_DISABLED_BY_DEFAULT);
 --- a/chrome/browser/ui/ui_features.h
 +++ b/chrome/browser/ui/ui_features.h
-@@ -409,6 +409,9 @@
+@@ -420,6 +420,9 @@
  BASE_DECLARE_FEATURE(kOpenOmniboxUrlInNewTab);
  BASE_DECLARE_FEATURE_PARAM(std::string, kOpenOmniboxUrlInNewTabMode);
  
@@ -46,14 +46,14 @@
  #include "base/time/time.h"
  #include "chrome/browser/dictation/dictation_keyed_service.h"
  #include "chrome/browser/glic/browser_ui/tab_underline_controller.h"
-@@ -619,8 +622,17 @@
+@@ -665,9 +668,18 @@
  
    auto* controller = collection_node_->GetController();
    shift_pressed_on_mouse_down_ = event.IsShiftDown();
 +  suppress_context_menu_ = false;
    RecordMousePressedInTab();
-   UpdateHoverCard(nullptr, TabSlotController::HoverCardUpdateType::kEvent);
-+
+   UpdateHoverCard(nullptr, HoverCardUpdateType::kEvent);
+ 
 +  // Right-click closes the tab when enabled. Shift+right-click keeps the
 +  // normal tab context menu, and touch-generated right-clicks keep drag support.
 +  if (event.IsOnlyRightMouseButton() &&
@@ -61,10 +61,11 @@
 +      !event.IsShiftDown() && !(event.flags() & ui::EF_FROM_TOUCH)) {
 +    suppress_context_menu_ = true;
 +  }
- 
++
    // Capture the selection model before selection changes.
    const ui::ListSelectionModel original_selection_model =
-@@ -670,6 +682,36 @@
+       controller->GetSelectionModel();
+@@ -716,6 +728,36 @@
  
    auto* controller = collection_node_->GetController();
    base::WeakPtr<TabView> self = weak_ptr_factory_.GetWeakPtr();
@@ -101,7 +102,7 @@
    if (event.IsOnlyMiddleMouseButton() ||
        (event.IsOnlyLeftMouseButton() && event.GetClickCount() == 2 &&
         base::CommandLine::ForCurrentProcess()->HasSwitch(
-@@ -690,6 +732,16 @@
+@@ -736,6 +778,16 @@
      return;
    }
    shift_pressed_on_mouse_down_ = false;
@@ -118,7 +119,7 @@
  }
  
  void TabView::OnMouseMoved(const ui::MouseEvent& event) {
-@@ -1019,6 +1071,9 @@
+@@ -1071,6 +1123,9 @@
      views::View* source,
      const gfx::Point& point,
      ui::mojom::MenuSourceType source_type) {
@@ -130,7 +131,7 @@
        controller->ShowTabContextMenu(collection_node_, point, source_type);
 --- a/chrome/browser/ui/views/tabs/common/tab_view.h
 +++ b/chrome/browser/ui/views/tabs/common/tab_view.h
-@@ -136,6 +136,7 @@
+@@ -139,6 +139,7 @@
    bool OnKeyReleased(const ui::KeyEvent& event) override;
    bool OnMousePressed(const ui::MouseEvent& event) override;
    void OnMouseReleased(const ui::MouseEvent& event) override;
@@ -138,7 +139,7 @@
    void OnMouseMoved(const ui::MouseEvent& event) override;
    void OnMouseEntered(const ui::MouseEvent& event) override;
    void OnMouseExited(const ui::MouseEvent& event) override;
-@@ -245,6 +246,10 @@
+@@ -248,6 +249,10 @@
    bool shift_pressed_on_mouse_down_ = false;
    bool should_fill_background_tab_color_ = false;
  
@@ -165,15 +166,14 @@
  #include "base/time/time.h"
  #include "build/build_config.h"
  #include "cc/paint/paint_flags.h"
-@@ -737,9 +739,20 @@
+@@ -734,9 +736,20 @@
  
  bool Tab::OnMousePressed(const ui::MouseEvent& event) {
    shift_pressed_on_mouse_down_ = event.IsShiftDown();
 +  suppress_context_menu_ = false;
-   controller_->UpdateHoverCard(nullptr,
-                                TabSlotController::HoverCardUpdateType::kEvent);
+   controller_->UpdateHoverCard(nullptr, HoverCardUpdateType::kEvent);
    controller_->OnMouseEventInTab(this, event);
-+
+ 
 +  // Right-click closes the tab when enabled. Shift+right-click keeps the
 +  // normal tab context menu, and touch-generated right-clicks keep drag support.
 +  if (event.IsOnlyRightMouseButton() &&
@@ -183,10 +183,11 @@
 +    // pointer is still over this tab.
 +    suppress_context_menu_ = true;
 +  }
- 
++
    // Allow a right click from touch to drag, which corresponds to a long click.
    if (event.IsOnlyLeftMouseButton() ||
-@@ -797,6 +810,35 @@
+       (event.IsOnlyRightMouseButton() && event.flags() & ui::EF_FROM_TOUCH)) {
+@@ -793,6 +806,35 @@
    // do anything else except drop the tab where it is.
    if (controller_->EndDrag(EndDragReason::kComplete)) {
      shift_pressed_on_mouse_down_ = false;
@@ -222,7 +223,7 @@
      return;
    }
  
-@@ -839,6 +881,9 @@
+@@ -835,6 +877,9 @@
  
  void Tab::OnMouseCaptureLost() {
    controller_->EndDrag(EndDragReason::kCaptureLost);
@@ -257,7 +258,7 @@
    std::unique_ptr<tabs::TabDataObserver> tab_data_observer_;
 --- a/chrome/browser/ui/views/tabs/tab_strip.cc
 +++ b/chrome/browser/ui/views/tabs/tab_strip.cc
-@@ -2298,6 +2298,9 @@
+@@ -2297,6 +2297,9 @@
    if (tab->closing()) {
      return;
    }

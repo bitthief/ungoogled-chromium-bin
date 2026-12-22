@@ -5,15 +5,15 @@
 
 --- a/chrome/browser/ssl/ssl_config_service_manager.cc
 +++ b/chrome/browser/ssl/ssl_config_service_manager.cc
-@@ -10,6 +10,7 @@
- #include <string_view>
+@@ -11,6 +11,7 @@
+ #include <utility>
  #include <vector>
  
 +#include "base/command_line.h"
  #include "base/containers/extend.h"
  #include "base/containers/to_vector.h"
  #include "base/feature_list.h"
-@@ -307,6 +308,18 @@
+@@ -308,6 +309,18 @@
  
    config->ech_enabled = ech_enabled_.GetValue();
  

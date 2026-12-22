@@ -31,6 +31,9 @@ The workflows in `.github/workflows` run on GitHub's hosted runners:
 - `package-linux`: packages the build tree of an earlier `build-linux` run again,
   without compiling (push the built commit as `package/linux/<run id>`).
 
+Both packages can also be built on a rented server, without the workflows:
+[Linux](docs/linux-server-build.md), [Windows, cross-built](docs/windows-cross-build.md).
+
 Each checks out upstream's packaging at the commit pinned in the workflow's
 `env`, checks this repository out beside it, and runs `scripts/inject.py`, which
 appends the chosen groups' entries of `patches/series` to upstream's series and

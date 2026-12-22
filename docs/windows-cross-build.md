@@ -7,7 +7,8 @@ step, and a change of version, commits, tool versions, pins or `SYMBOLS` (0, 1 o
 with stamps and no KEY file, so a reused `/w` never keeps a step built from other inputs; a final `args.gn` that differs
 from the last build's (sccache on or off) builds and packages again. A change to the recipe itself is not in KEY:
 clear the stamps of the steps it alters by hand (`rm /w/st/<step>.done`). Our patch set is `OURS_COMMIT`, required:
-`OURS_COMMIT=<full sha> bash build.sh`.
+`OURS_COMMIT=<full sha> bash build.sh`. The recipe's pins are still 158.0.8127.107's: until they move, `OURS_COMMIT` is
+8282e90 or older (the patch set after it is for 159.0.8154.112).
 
 ## Inputs, placed before the run
 - `/w/in/msvc-toolchain-158.tar.zst` - the MSVC toolchain and Windows SDK as Chromium's `vs_toolchain` packs them

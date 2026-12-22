@@ -5,7 +5,7 @@
 
 --- a/chrome/browser/ui/ui_features.cc
 +++ b/chrome/browser/ui/ui_features.cc
-@@ -263,6 +263,16 @@
+@@ -311,6 +311,16 @@
  BASE_FEATURE(kRightClickToCloseTab,
               base::FEATURE_DISABLED_BY_DEFAULT);
  
@@ -24,7 +24,7 @@
  BASE_FEATURE(kProcessIsolationSettings, base::FEATURE_DISABLED_BY_DEFAULT);
 --- a/chrome/browser/ui/ui_features.h
 +++ b/chrome/browser/ui/ui_features.h
-@@ -412,6 +412,9 @@
+@@ -423,6 +423,9 @@
  // Enables closing tabs with a right click. Shift+right-click opens the menu.
  BASE_DECLARE_FEATURE(kRightClickToCloseTab);
  
@@ -36,9 +36,9 @@
  
 --- a/chrome/browser/ui/views/tabs/common/tab_view.cc
 +++ b/chrome/browser/ui/views/tabs/common/tab_view.cc
-@@ -763,6 +763,14 @@
+@@ -809,6 +809,14 @@
    CHECK(collection_node_);
-   UpdateHoverCard(this, TabSlotController::HoverCardUpdateType::kHover);
+   UpdateHoverCard(this, HoverCardUpdateType::kHover);
  
 +  if (base::FeatureList::IsEnabled(features::kHoverActivateTab) &&
 +      !IsActive()) {
@@ -51,7 +51,7 @@
    // Hover state is handled by the parent if it is split.
    if (split_) {
      return;
-@@ -779,12 +787,28 @@
+@@ -825,6 +833,8 @@
  void TabView::OnMouseExited(const ui::MouseEvent& event) {
    CHECK(collection_node_);
  
@@ -60,11 +60,10 @@
    // Hover state is handled by the parent if it is split.
    if (split_) {
      return;
-   }
- 
+@@ -833,6 +843,20 @@
    UpdateHovered(false);
-+}
-+
+ }
+ 
 +void TabView::OnHoverActivateTimeout() {
 +  if (!collection_node_ || IsActive() || !IsMouseHovered()) {
 +    return;
@@ -77,9 +76,11 @@
 +            TabStripUserGestureDetails::GestureType::kMouse,
 +            base::TimeTicks::Now()));
 +  }
- }
- 
++}
++
  bool TabView::OnMouseDragged(const ui::MouseEvent& event) {
+   // Protect against key presses when the tab is animating out. Drag events may
+   // call this function after the node has been deleted.
 --- a/chrome/browser/ui/views/tabs/common/tab_view.h
 +++ b/chrome/browser/ui/views/tabs/common/tab_view.h
 @@ -12,6 +12,7 @@
@@ -90,7 +91,7 @@
  #include "chrome/browser/ui/tabs/tab_data.h"
  #include "chrome/browser/ui/tabs/tab_style.h"
  #include "chrome/browser/ui/tabs/vertical_tab_strip_state_controller.h"
-@@ -191,6 +192,9 @@
+@@ -194,6 +195,9 @@
    void CloseButtonPressed(const ui::Event& event);
    void RecordMousePressedInTab();
  
@@ -98,9 +99,9 @@
 +  void OnHoverActivateTimeout();
 +
    void UpdateHoverCard(HoverCardAnchorTarget* target,
-                        int hover_card_update_type);
+                        HoverCardUpdateType hover_card_update_type);
  
-@@ -250,6 +254,9 @@
+@@ -253,6 +257,9 @@
    // enabled and the gesture should not open the tab context menu.
    bool suppress_context_menu_ = false;
  
@@ -112,7 +113,7 @@
    float hover_opacity_max_;
 --- a/chrome/browser/ui/views/tabs/tab.cc
 +++ b/chrome/browser/ui/views/tabs/tab.cc
-@@ -903,14 +903,32 @@
+@@ -899,9 +899,19 @@
  
  void Tab::OnMouseEntered(const ui::MouseEvent& event) {
    MaybeUpdateHoverStatus(event);
@@ -132,19 +133,21 @@
    if (!mouse_hovered_) {
      return;
    }
-   mouse_hovered_ = false;
+@@ -909,6 +919,14 @@
    controller_->HideHover(this, TabStyle::HideHoverStyle::kGradual);
-+}
-+
+ }
+ 
 +void Tab::OnHoverActivateTimeout() {
 +  if (!IsActive() && mouse_hovered_) {
 +    ui::MouseEvent synthetic_event(ui::EventType::kMouseMoved, gfx::Point(),
 +                                   gfx::Point(), base::TimeTicks::Now(), 0, 0);
 +    controller_->SelectTab(this, synthetic_event);
 +  }
- }
- 
++}
++
  void Tab::OnGestureEvent(ui::GestureEvent* event) {
+   controller_->UpdateHoverCard(nullptr, HoverCardUpdateType::kEvent);
+   switch (event->type()) {
 --- a/chrome/browser/ui/views/tabs/tab.h
 +++ b/chrome/browser/ui/views/tabs/tab.h
 @@ -11,6 +11,7 @@

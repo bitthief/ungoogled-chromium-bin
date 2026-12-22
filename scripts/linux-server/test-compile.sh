@@ -1,0 +1,40 @@
+#!/usr/bin/env bash
+# test-compile.sh - compile.sh keeps wincross/build.sh's secret-read block and smoke check word for word and passes their
+# tests; build.sh never reads the credentials; compile.sh's order and arguments on stubs, with and without the cache.
+set -uo pipefail
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"; WC="$HERE/../wincross"; FAILS=0
+ok() { echo "  [PASS] $1"; }; bad() { echo "  [FAIL] $1"; FAILS=$((FAILS + 1)); }
+T="$(mktemp -d)"; trap 'rm -rf -- "$T"' EXIT
+part() { sed -n "/$1/,/$2/p" "$3"; }
+for p in '# secret-read: begin|# secret-read: end' '^smoke_ok() {|^}'; do
+  a="$(part "${p%%|*}" "${p##*|}" "$WC/build.sh")"; b="$(part "${p%%|*}" "${p##*|}" "$HERE/compile.sh")"
+  [ -n "$a" ] && [ "$a" = "$b" ] && ok "the same in both recipes: ${p%%|*}" || bad "the same in both recipes: ${p%%|*}"
+done
+for t in test-secret-trace.sh test-smoke-stats.sh; do
+  bash "$WC/$t" "$HERE/compile.sh" > "$T/o" 2>&1 && ok "$t on compile.sh" || { bad "$t on compile.sh"; grep FAIL "$T/o"; }
+done
+n="$(grep -v '^ *#' "$HERE/build.sh" | grep '/dev/shm' | grep -vcF 'cc=(); [ ! -f /dev/shm/sccache.env ] || cc=(-v /dev/shm/sccache.env:/dev/shm/sccache.env:ro ')"
+[ "$n" = 0 ] && ok "build.sh only hands the credentials' file to the container" || bad "build.sh only hands the credentials' file to the container"
+
+# compile.sh on a stub tree: /repo and /dev/shm/sccache.env rewritten to the test's folder
+run_() {   # name, 'cache' or '', the smoke stats file
+  local d="$T/$1" s; mkdir -p "$d/repo/scripts" "$d/bin" "$d/repo/build/src/out/Default" "$d/repo/build/src/third_party/llvm-build/Release+Asserts/bin" "$d/repo/build/src/crubit"
+  printf 'setup_paths() { _build_dir=%s/repo/build; _src_dir=$_build_dir/src; }\n' "$d" > "$d/repo/scripts/shared.sh"
+  printf 'is_debug=false\nuse_sysroot=true\n' > "$d/repo/build/src/out/Default/args.gn"
+  for s in rustc cargo node tsc git python3 ninja; do printf '#!/bin/sh\necho "%s $*" >> %s/log\n' "$s" "$d" > "$d/bin/$s"; done
+  printf '#!/bin/sh\necho "sccache $*" >> %s/log\n[ "$1" = --show-stats ] && cat %s\nexit 0\n' "$d" "$3" > "$d/bin/sccache"
+  printf '#!/bin/sh\necho "gn: $(tr "\\n" " " < out/Default/args.gn)" >> %s/log\n' "$d" > "$d/repo/build/src/out/Default/gn"
+  for s in chrome chromedriver; do printf '#!/bin/sh\n' > "$d/repo/build/src/out/Default/$s"; done
+  cp "$d/bin/rustc" "$d/repo/build/src/third_party/llvm-build/Release+Asserts/bin/clang"
+  chmod +x "$d"/bin/* "$d"/repo/build/src/out/Default/{gn,chrome,chromedriver} "$d/repo/build/src/third_party/llvm-build/Release+Asserts/bin/clang"
+  [ -z "$2" ] || printf 'SCCACHE_WEBDAV_%s=x\n' ENDPOINT USERNAME PASSWORD > "$d/sccache.env"
+  sed -e "s#/repo/#$d/repo/#g" -e "s#/dev/shm/sccache.env#$d/sccache.env#g" "$HERE/compile.sh" > "$d/compile.sh"
+  PATH="$d/bin:$PATH" bash "$d/compile.sh" > "$d/out" 2>&1
+}
+G="$WC/testdata/sccache-webdav.stats"; sed -E 's/^(Cache write errors +)0/\13/' "$G" > "$T/bad.stats"
+order() { grep -E '^(ninja|gn:|python3|sccache --start)' "$T/$1/log" | sed -E "s#$T/$1/##g; s/^python3 .*/early/; s/^gn: .*cc_wrapper.*/gn cache/; s/^gn: .*/gn plain/; s/^ninja -C out.Default //; s/^sccache .*/server/" | tr '\n' ',' ; }
+run_ plain '' "$G"; [ "$(order plain)" = 'gn plain,early,chrome chromedriver,' ] && grep -qx COMPILE-DONE "$T/plain/out" && ok "without credentials: no cache" || bad "without credentials: no cache ($(order plain))"
+run_ cache cache "$G"; [ "$(order cache)" = 'server,gn cache,base,early,chrome chromedriver,' ] && [ -s "$T/cache/repo/build/sccache.stats" ] && ok "with a cache that works: kept" || bad "with a cache that works: kept ($(order cache))"
+run_ drop cache "$T/bad.stats"; [ "$(order drop)" = 'server,gn cache,base,gn plain,early,chrome chromedriver,' ] && grep -qx SCCACHE-DROPPED "$T/drop/out" && ok "with write errors: dropped, both arguments gone" || bad "with write errors: dropped ($(order drop))"
+cmp -s "$T/drop/repo/build/src/out/Default/args.gn" "$T/plain/repo/build/src/out/Default/args.gn" && ok "a dropped cache leaves upstream's arguments" || bad "a dropped cache leaves upstream's arguments"
+echo "$FAILS failure(s)"; [ "$FAILS" -eq 0 ]
