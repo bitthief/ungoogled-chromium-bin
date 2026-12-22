@@ -1,13 +1,13 @@
 #!/bin/bash
 # wincross: ungoogled-chromium for Windows x64 cross-built on a Linux (Ubuntu 26.04) server.
 # One recipe with the first cross-build's hand fixes folded in (docs/windows-cross-build.md).
-# Inputs placed beforehand: /w/in/msvc-toolchain-158.tar.zst and /w/in/<PGO_FILE> (from ci-cache, sha256 pinned below), /w/in/stock-files.txt
+# Inputs placed beforehand: /w/in/msvc-toolchain-158.tar.zst and /w/in/<PGO_FILE> (sha256 pinned below), /w/in/stock-files.txt
 # (stock ungoogled-chromium's zip listing, path TAB size), /w/in/d3dcompiler_47.dll (a fallback only: Microsoft's
 # redistributable from stock's zip, Authenticode-verified, sha256 pinned below; the SDK's Redist/D3D comes first), optional
 # /dev/shm/sccache.env (SCCACHE_WEBDAV_* lines; RAM only). Each step leaves a stamp in /w/st so a rerun resumes.
 set -euxo pipefail
-V=158.0.8127.107; W=/w; S=$W/src; UW=$W/uw; U=$UW/ungoogled-chromium; IN=$W/in; OUT=$W/out
-UW_COMMIT=1beacf7de96951ea34d370a499b95a21ac31292e; U_COMMIT=643d2e496b5d3ba60edac287e2fd9a04c8d08dbf
+V=159.0.8154.112; W=/w; S=$W/src; UW=$W/uw; U=$UW/ungoogled-chromium; IN=$W/in; OUT=$W/out
+UW_COMMIT=605b889833622c8886334b148c7719ddaef1b856; U_COMMIT=f14b2da7fafc8546ae2b303fcbb5df360ecb04a3
 # our patches' commit: a required parameter (OURS_COMMIT=<sha> bash build.sh), no default, so no build takes an old set
 OURS_COMMIT=${OURS_COMMIT:-}
 [[ $OURS_COMMIT =~ ^[0-9a-f]{40}$ ]] || { echo "OURS_COMMIT (the full commit sha of our patches) is required" >&2; exit 2; }
@@ -18,18 +18,20 @@ D3DC_SHA256=3e56c1a0867aa04cbca948b3664fcac5d51275865cd044a45a3fd6ce636ee914
 # every download and input pinned here, never from a sums file beside the input (that would check a file against itself).
 # The exceptions, fetched by Chromium's own scripts by revision over TLS: clang (update.py), Rust (update_rust.py) and the
 # sysroot (install-sysroot.py, which checks its own sha256 list); rc is checked against the source's rc.sha1.
-CHROMIUM_SHA256=660ab903396da3b8fbcbf3a19cc14843ba50925aeb4a2ec9d7d0885cfa94d6a6  # chromium-$V-lite.tar.xz
+CHROMIUM_SHA256=3a8baafad4d3c8d02d4be08255a64494e5f00487aaeb678a1a15f33b91d8b9ba  # chromium-$V-lite.tar.xz
 NODE_SHA256=bdebee276e58d0ef5448f3d5ac12c67daa963dd5e0a9bb621a53d1cefbc852fd      # node-v$NODE-linux-x64.tar.xz
 SCCACHE_SHA256=178e37c0b0d48f8f95f72b6ea9e1f2c1327be93822dc98de36d25c851dc65c80   # sccache-v$SCCACHE-x86_64-unknown-linux-musl.tar.gz
-STOCK_FILES_SHA256=6e548ea1d878c2b0c6e0113f8e6ea8de98996c8ca157c859374081c58ef37a59  # /w/in/stock-files.txt of stock $V-1.1
+STOCK_FILES_SHA256=e6548f0634d169ca7c64002c572ba68e76d865023339386a840200f2d5f26a47  # /w/in/stock-files.txt of stock $V-1.1
 TS_SHA256=7ecad6f67377e831856367ab062ef394f21506a611405bf8ac0ff039348637d3        # typescript-linux-x64.tgz v$TS
 ESBUILD_SHA256=9573bb2233aab0f9ea7647d5cca9726113cc1768de61d66b17267f4db84488f6   # @esbuild/linux-x64 $ESBUILD (the tarball whose sha512 is npm's integrity)
 ESBUILD_JS_SHA256=e045f94c235c7adc50e77ba2a579c7bec41b496b6b47c3a7845f7c1e19959a88  # esbuild $ESBUILD, the JS package (sha512 = npm's integrity)
 DBGENG_SHA256=875678516f9ceed4a1c8b9b106d165106fcaa38723ad7c584c47b95b231600de    # microsoft.debugging.platform.dbgeng $DBGENG
-# the ci-cache inputs: the msvc tarball (built once from Microsoft's downloads) and the win64 PGO profile. The sums are
-# filled here, in a reviewed commit, from the copy the fix-1 build verified (read once from inside Hetzner: ci-cache
-# answers nowhere else); while empty the build refuses to start.
-MSVC_SHA256=; PGO_FILE=; PGO_SHA256=
+# the msvc tarball (built once from Microsoft's downloads; its name keeps 158, 159 wants the same SDK) from ci-cache, its sum read
+# there from the whole file on 2026-12-23 and equal to the sums file of the first cross-build; the win64 PGO profile the source names,
+# from Google's bucket (chromium-optimization-profiles/pgo_profiles/), its sum from the download of the same day
+MSVC_SHA256=769dd51a36c0befdd74f0a2037e9f53d1fa7a8faf56d6e3d07e8631220d9af58
+PGO_FILE=chrome-win64-8154-1797443776-743fda63e7ec71aecb3075c0639c3ee30620b44c-9198c7ac1c942f15c86cdf7a60f9068ced03e7db.profdata
+PGO_SHA256=c069cb96091ce54818e46e64d477f9ccc7a73807e9afceae4080c7b71370dccb
 [[ $MSVC_SHA256 =~ ^[0-9a-f]{64}$ && $PGO_SHA256 =~ ^[0-9a-f]{64}$ && $PGO_FILE =~ ^[A-Za-z0-9._-]+\.profdata$ ]] \
   || { echo "MSVC_SHA256, PGO_FILE and PGO_SHA256 are not pinned in this script yet (docs/windows-cross-build.md)" >&2; exit 2; }
 mkdir -p $W/st $W/dl $OUT
