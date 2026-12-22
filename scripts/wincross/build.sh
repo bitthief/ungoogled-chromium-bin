@@ -157,7 +157,9 @@ if step hosttools; then
   done_ hosttools; fi
 if step vsfiles; then
   mountpoint -q $W/vs || { [ -f $W/vs.img ] || { truncate -s 16G $W/vs.img; mkfs.ext4 -q -O casefold -E encoding=utf8 $W/vs.img; }; mkdir -p $W/vs; mount -o loop $W/vs.img $W/vs; }
-  mkdir -p $W/vs/vs_files && chattr +F $W/vs/vs_files && rsync -a --delete $W/msvc/ $W/vs/vs_files/
+  # emptied first, never rsync --delete: the SDK has two folders that differ in case only (References/.../Isolated[Ww]indows...), one
+  # here, and --delete takes the files of the one away for the other (2026-12-23)
+  rm -rf -- "$W/vs/vs_files"; mkdir -p $W/vs/vs_files && chattr +F $W/vs/vs_files && rsync -a $W/msvc/ $W/vs/vs_files/
   # the tarball holds one MSVC version and the SDK 10.0.28000.0; anything else is a different tarball than the pin
   V2=$W/vs/vs_files; K=10.0.28000.0; mapfile -t MS < <(ls $V2/VC/Tools/MSVC)
   [ "${#MS[@]}" = 1 ] && [ -d "$V2/Windows Kits/10/Include/$K" ] || { echo "vsfiles: ${#MS[@]} MSVC versions or no SDK $K" >&2; exit 2; }
