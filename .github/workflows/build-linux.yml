@@ -7,11 +7,11 @@
 # so a change can be built before it is merged.
 name: build-linux
 run-name: ${{ inputs.runner_label && format('build-linux {0}', inputs.runner_label) || github.event_name == 'push' && github.event.head_commit.message || 'build-linux' }}
-# runner=hetzner (a dispatch by the kit's tooling/ci-runner/hcloud-jit-runner, each run the operator's yes) runs every job
+# runner=hetzner (a dispatch by a tool that rents the server, registers it and deletes it) runs every job
 # on a self-hosted runner labelled runner_label, a server made for that one dispatch and deleted after; the label is
 # in the run-name so the tool finds its run (a push keeps its commit message as its name). A push, a schedule or a
 # dispatch by hand stays on GitHub's runners. The tool refuses a public repository: runner=hetzner runs only in the
-# private mirror bitthief/ungoogled-chromium-bin-private (the operator's choice, 2026-12-14), and the first step of
+# private mirror of this repository, and the first step of
 # the first job fails a run whose runner inputs do not agree (one set without the other, a label not ci-<12 hex>, or
 # hetzner in a public repository). --jobs 12 (prep, the ten parts, package; a part that is not needed is skipped and its runner left idle).
 # The ten-part chain exists for the hosted runners' 6 h job limit; on hetzner it runs the same way (one workflow for

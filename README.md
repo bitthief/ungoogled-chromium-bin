@@ -1,15 +1,46 @@
 # ungoogled-chromium-bin
 
-Builds of [ungoogled-chromium](https://github.com/ungoogled-software/ungoogled-chromium)
-for Windows (x64) and Linux (x64) with a small patch set on top.
+**ungoogled-chromium-bin** - ungoogled-chromium for Windows (x64) and Linux (x64), built with a small patch set on top.
 
-The builds use upstream's own packaging
-([ungoogled-chromium-windows](https://github.com/ungoogled-software/ungoogled-chromium-windows),
-[ungoogled-chromium-portablelinux](https://github.com/ungoogled-software/ungoogled-chromium-portablelinux))
-at a pinned commit; this repository adds only its patches and the workflows that
-run the build.
+[![License](https://img.shields.io/badge/license-BSD--3--Clause-blue.svg)](LICENSE)
 
-Nothing here is affiliated with or endorsed by the ungoogled-chromium project.
+The builds use the packaging of [ungoogled-chromium](https://github.com/ungoogled-software/ungoogled-chromium)
+([Windows](https://github.com/ungoogled-software/ungoogled-chromium-windows),
+[portable Linux](https://github.com/ungoogled-software/ungoogled-chromium-portablelinux))
+at a pinned commit; this repository adds only its patches and what runs the
+build. Nothing here is affiliated with or endorsed by the ungoogled-chromium
+project.
+
+## Highlights
+
+- **Choose the GPU** - `--gpu-adapter-blocklist` names the adapters the browser must not use.
+- **Faster code** - an AVX2 build with `-O3` and profile-guided optimization.
+- **More video** - HEVC, MPEG-2 and AC-3 decoding.
+- **Small conveniences** - tab and bookmark flags, stricter DNS-over-HTTPS.
+
+The processor must support x86-64-v3, AVX2 included: Intel Haswell, AMD
+Excavator, or newer.
+
+## Install
+
+Download the package from
+[Releases](https://github.com/bitthief/ungoogled-chromium-bin/releases) and check
+it against `SHA256SUMS`:
+
+- **Linux**: unpack the `.tar.xz` and start `chrome` in its folder;
+- **Windows**: unpack the `.zip` and start `chrome.exe`.
+
+There is no updater: a new version is a new download.
+
+## Usage
+
+```sh
+chrome --gpu-adapter-blocklist=1002:1638     # never use this GPU; take the next one
+```
+
+`chrome://gpu` shows the ids of the adapters. All other switches are
+[Chromium's](https://peter.sh/experiments/chromium-command-line-switches/) and
+[ungoogled-chromium's](https://github.com/ungoogled-software/ungoogled-chromium/blob/master/docs/flags.md).
 
 ## Patches
 

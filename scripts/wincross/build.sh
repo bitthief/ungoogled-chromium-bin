@@ -249,7 +249,7 @@ if [ -n "$WRAP" ] && step smoke; then
   # sccache against ci-cache's WebDAV: base (~2,900 steps) must write to the cache without errors, else the build goes on without it
   # the stats must name the WebDAV cache: a server that came up without it caches on the local disk
   if timeout 900 ninja -C out/Default base && sccache --show-stats > $W/st/smoke.stats 2>&1 && smoke_ok $W/st/smoke.stats; then echo SCCACHE-OK
-  else echo SCCACHE-DROPPED; cat $W/st/smoke.stats || true; touch $W/st/sccache-off; sed -i '/^cc_wrapper=/d' out/Default/args.gn; ./out/Default/gn gen out/Default; fi
+  else echo SCCACHE-DROPPED; cat $W/st/smoke.stats || true; touch $W/st/sccache-off; sed -i -e '/^cc_wrapper=/d' -e '/^use_clang_modules=/d' out/Default/args.gn; ./out/Default/gn gen out/Default; fi
   done_ smoke; fi
 # snapshot_blob.bin: a cross build cannot run the target v8_context_snapshot_generator, so V8 uses its plain startup
 # snapshot, which chrome needs beside chrome.exe; build it by name (the 2026-12-17 crash: 'Error loading V8 startup snapshot file')

@@ -71,6 +71,8 @@ fi
 # a compile error in one of our patches shows here, before the long part
 python3 /repo/_ours/scripts/early_objects.py --timeout 3000 --patches /repo/patches/ungoogled-chromium-bin -- ninja -C out/Default
 time ninja -C out/Default chrome chromedriver
-[ -x out/Default/chrome ] && [ -x out/Default/chromedriver ]
+# one test a line: set -e does not stop at a test that fails before an &&
+[ -x out/Default/chrome ]
+[ -x out/Default/chromedriver ]
 [ -z "$WRAP" ] || sccache --show-stats > "$_build_dir/sccache.stats" 2>&1 || true
 echo COMPILE-DONE
