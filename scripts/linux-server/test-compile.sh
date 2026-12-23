@@ -13,9 +13,12 @@ done
 for t in test-secret-trace.sh test-smoke-stats.sh; do
   bash "$WC/$t" "$HERE/compile.sh" > "$T/o" 2>&1 && ok "$t on compile.sh" || { bad "$t on compile.sh"; grep FAIL "$T/o"; }
 done
-# build.sh may ask who owns the credentials' file and hand it to the container, no more: two lines name it
-n="$(grep -v '^ *#' "$HERE/build.sh" | grep '/dev/shm' | grep -vF -e 'if [ -f /dev/shm/sccache.env ]; then f=$(stat -c ' -ce 'cc=(); [ ! -f /dev/shm/sccache.env ] || cc=(-v /dev/shm/sccache.env:/dev/shm/sccache.env:ro ')"
-[ "$n" = 0 ] && ok "build.sh only checks the credentials' file and hands it to the container" || bad "build.sh only checks the credentials' file and hands it to the container"
+# build.sh may ask who owns the credentials' file and hand it to the container, no more: these two lines name it, whole
+cat > "$T/two" <<'E'
+if [ -f /dev/shm/sccache.env ]; then f=$(stat -c '%u:%g %a' /dev/shm/sccache.env); [ "$f" = "1000:1000 600" ] || { echo "/dev/shm/sccache.env is $f, not 1000:1000 600" >&2; exit 2; }; fi
+cc=(); [ ! -f /dev/shm/sccache.env ] || cc=(-v /dev/shm/sccache.env:/dev/shm/sccache.env:ro -v "$W/dl/sccache:/usr/local/bin/sccache:ro")
+E
+grep -v '^ *#' "$HERE/build.sh" | grep '/dev/shm' | cmp -s - "$T/two" && ok "build.sh only checks the credentials' file and hands it to the container" || bad "build.sh only checks the credentials' file and hands it to the container"
 
 # compile.sh on a stub tree: /repo and /dev/shm/sccache.env rewritten to the test's folder
 run_() {   # name, 'cache' or '', the smoke stats file, a program ninja does not leave

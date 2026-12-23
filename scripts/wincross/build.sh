@@ -27,8 +27,8 @@ TS_SHA256=7ecad6f67377e831856367ab062ef394f21506a611405bf8ac0ff039348637d3      
 ESBUILD_SHA256=9573bb2233aab0f9ea7647d5cca9726113cc1768de61d66b17267f4db84488f6   # @esbuild/linux-x64 $ESBUILD (the tarball whose sha512 is npm's integrity)
 ESBUILD_JS_SHA256=e045f94c235c7adc50e77ba2a579c7bec41b496b6b47c3a7845f7c1e19959a88  # esbuild $ESBUILD, the JS package (sha512 = npm's integrity)
 DBGENG_SHA256=875678516f9ceed4a1c8b9b106d165106fcaa38723ad7c584c47b95b231600de    # microsoft.debugging.platform.dbgeng $DBGENG
-# the msvc tarball (built once from Microsoft's downloads; its name keeps 158, 159 wants the same SDK) from ci-cache, its sum read
-# there from the whole file on 2026-12-23 and equal to the sums file of the first cross-build; the win64 PGO profile the source names,
+# the msvc tarball (built once from Microsoft's downloads; its name keeps 158, 159 wants the same SDK), its sum read
+# from the whole file where it is kept on 2026-12-23 and equal to the sums file of the first cross-build; the win64 PGO profile the source names,
 # from Google's bucket (chromium-optimization-profiles/pgo_profiles/), its sum from the download of the same day
 MSVC_SHA256=769dd51a36c0befdd74f0a2037e9f53d1fa7a8faf56d6e3d07e8631220d9af58
 PGO_FILE=chrome-win64-8154-1797443776-743fda63e7ec71aecb3075c0639c3ee30620b44c-9198c7ac1c942f15c86cdf7a60f9068ced03e7db.profdata
@@ -48,6 +48,8 @@ idx() { local i=0 n; for n in $ORDER; do i=$((i+1)); [ "$n" = "$1" ] && { echo $
 step() {
   [ -f $W/st/$1.done ] && return 1
   local me f; me=$(idx "$1") || exit 2; echo "=== $1 $(date -u +%T)"
+  # a step that runs makes the finished package an old one: never an earlier run's zip beside a run that failed
+  rm -rf -- "$OUT"; mkdir -p "$OUT"
   for f in $W/st/*.done; do
     [ -f "$f" ] || continue
     n=$(cat "$f"); if ! [[ $n =~ ^[0-9]+$ ]] || [ "$n" -gt "$me" ]; then echo "  clears ${f##*/}"; rm -f "$f"; fi
@@ -56,11 +58,12 @@ step() {
 }
 done_() { idx "$1" > $W/st/$1.done; }
 # sccache's --show-stats after the smoke build: it wrote to the WebDAV cache (opendal prints the scheme in lower case:
-# 'Cache location  webdav, name: ...'), compiled something, wrote without errors and cached nearly every call.
+# 'Cache location  webdav, name: ...'), wrote without errors or read every call from it (a rerun finds everything there), and
+# nearly every call was cacheable.
 # test-smoke-stats.sh runs it on a real WebDAV run's stats (testdata/)
 smoke_ok() {
   grep -qiE '^Cache location[[:space:]]+webdav,' "$1" &&
-  awk '/^Compilations /{c=$2} /^Cache write errors/{e=$4; se=1} /^Non-cacheable calls/{n=$3; sn=1} /^Average cache write/{a=$4} END{exit !(c>0 && se && e==0 && a>0 && sn && n<c/10)}' "$1"
+  awk '/^Compilations /{c=$2} /^Cache write errors/{e=$4; se=1} /^Non-cacheable calls/{n=$3; sn=1} /^Average cache write/{a=$4} /^Cache hits +[0-9]/{h=$3} END{exit !(c+h>0 && se && e==0 && (c==0 || a>0) && sn && n<(c+h)/10)}' "$1"
 }
 export DEBIAN_FRONTEND=noninteractive
 if step pkgs; then
@@ -246,7 +249,7 @@ sed -i '/^cc_wrapper=/d' out/Default/args.gn; [ -n "$WRAP" ] && echo 'cc_wrapper
 if step gn; then ./tools/gn/bootstrap/bootstrap.py -o out/Default/gn --skip-generate-buildfiles; done_ gn; fi
 ./out/Default/gn gen out/Default --fail-on-unused-args
 if [ -n "$WRAP" ] && step smoke; then
-  # sccache against ci-cache's WebDAV: base (~2,900 steps) must write to the cache without errors, else the build goes on without it
+  # base (~2,900 steps) must reach the WebDAV cache without errors, else the build goes on without it
   # the stats must name the WebDAV cache: a server that came up without it caches on the local disk
   if timeout 900 ninja -C out/Default base && sccache --show-stats > $W/st/smoke.stats 2>&1 && smoke_ok $W/st/smoke.stats; then echo SCCACHE-OK
   else echo SCCACHE-DROPPED; cat $W/st/smoke.stats || true; touch $W/st/sccache-off; sed -i -e '/^cc_wrapper=/d' -e '/^use_clang_modules=/d' out/Default/args.gn; ./out/Default/gn gen out/Default; fi
@@ -264,8 +267,8 @@ if [ ! -f out/Default/d3dcompiler_47.dll ] && [ -f "$W/vs/vs_files/Windows Kits/
 if [ ! -f out/Default/d3dcompiler_47.dll ]; then
   echo "$D3DC_SHA256  $IN/d3dcompiler_47.dll" | sha256sum -c
   cp $IN/d3dcompiler_47.dll out/Default/; fi
-[ -n "$WRAP" ] && sccache --show-stats > $OUT/sccache.stats 2>&1 || true
 if step package; then
+  [ -n "$WRAP" ] && sccache --show-stats > $OUT/sccache.stats 2>&1 || true
   echo "$STOCK_FILES_SHA256  $IN/stock-files.txt" | sha256sum -c
   python3 -I - <<PY
 import sys; from pathlib import Path
@@ -295,8 +298,10 @@ print(dst, dst.stat().st_size)
 PY
   grep -n -B2 -A6 "snapshot_blob\|v8_context_snapshot" chrome/tools/build/win/FILES.cfg > $OUT/filescfg-snapshot.txt || true
   cp out/Default/args.gn $OUT/args.gn
+  { echo "chromium $V"; echo "packaging $UW_COMMIT"; echo "ungoogled-chromium $U_COMMIT"; echo "patches $OURS_COMMIT"; echo "symbols $SYMBOLS"
+    third_party/llvm-build/Release+Asserts/bin/clang --version | head -n 1; third_party/rust-toolchain/bin/rustc --version || true; } > $OUT/versions.txt
   for p in chrome.dll.pdb chrome.exe.pdb chrome_elf.dll.pdb; do if [ -f out/Default/$p ]; then zstd -q -T0 -10 -f out/Default/$p -o $OUT/$p.zst; fi; done
   # SYMBOLS=0 makes no PDBs: list what is there, never a literal *.zst
-  cd $OUT && shopt -s nullglob && sha256sum -- *.zip *.zst args.gn > SHA256SUMS && shopt -u nullglob
+  cd $OUT && shopt -s nullglob && sha256sum -- *.zip *.zst args.gn versions.txt > SHA256SUMS && shopt -u nullglob
   done_ package; fi
 echo WINCROSS-DONE

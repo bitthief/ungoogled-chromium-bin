@@ -15,11 +15,11 @@ export RUSTFLAGS="${RUSTFLAGS:-} -Clink-args=-Wl,-z,origin -Clink-args=-Wl,-rpat
   third_party/rust-toolchain/bin/rustc --version || true
   echo "crubit $(git -C crubit rev-parse HEAD)"; echo "node $(node --version)"; echo "tsc $(tsc --version)"; } > "$_build_dir/versions.txt"
 
-# sccache's --show-stats after the smoke build: it wrote to the WebDAV cache, compiled something, wrote without errors and
-# cached nearly every call; a line that is missing fails it. Kept the same as ../wincross/build.sh's (test-compile.sh)
+# sccache's --show-stats after the smoke build: the WebDAV cache, written without errors or read for every
+# call (a rerun finds everything there), and nearly every call cacheable; a line that is missing fails it. Kept the same as ../wincross/build.sh's (test-compile.sh)
 smoke_ok() {
   grep -qiE '^Cache location[[:space:]]+webdav,' "$1" &&
-  awk '/^Compilations /{c=$2} /^Cache write errors/{e=$4; se=1} /^Non-cacheable calls/{n=$3; sn=1} /^Average cache write/{a=$4} END{exit !(c>0 && se && e==0 && a>0 && sn && n<c/10)}' "$1"
+  awk '/^Compilations /{c=$2} /^Cache write errors/{e=$4; se=1} /^Non-cacheable calls/{n=$3; sn=1} /^Average cache write/{a=$4} /^Cache hits +[0-9]/{h=$3} END{exit !(c+h>0 && se && e==0 && (c==0 || a>0) && sn && n<(c+h)/10)}' "$1"
 }
 
 WRAP=""

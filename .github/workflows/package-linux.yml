@@ -23,7 +23,7 @@ on:
         description: the build-linux run whose build tree is packaged
         required: true
       runner:  { description: "hosted: GitHub's runners; hetzner: the self-hosted runners labelled runner_label", type: choice, options: [hosted, hetzner], required: false, default: hosted }
-      runner_label: { description: "the self-hosted runners' label (hcloud-jit-runner sets it)", required: false, default: "" }
+      runner_label: { description: "the self-hosted runners' label", required: false, default: "" }
   push:
     branches:
       - 'package/linux/**'
@@ -60,7 +60,7 @@ jobs:
           case "${RUNNER_KIND:-hosted}" in
             hosted) [ -z "$RUNNER_LABEL" ] || { echo "runner_label is set but runner is hosted: set both or neither" >&2; exit 1; } ;;
             hetzner)
-              [[ "$RUNNER_LABEL" =~ ^ci-[0-9a-f]{12}$ ]] || { echo "runner=hetzner needs runner_label ci-<12 hex> (hcloud-jit-runner sets it)" >&2; exit 1; }
+              [[ "$RUNNER_LABEL" =~ ^ci-[0-9a-f]{12}$ ]] || { echo "runner=hetzner needs runner_label ci-<12 hex>" >&2; exit 1; }
               [ "$REPO_PRIVATE" = true ] || { echo "runner=hetzner runs only in the private mirror, never in a public repository" >&2; exit 1; } ;;
             *) echo "runner: hosted or hetzner" >&2; exit 1 ;;
           esac
