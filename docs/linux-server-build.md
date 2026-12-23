@@ -8,9 +8,14 @@ upstream's own container images: its prepare step, its ninja targets, its packag
     OURS_COMMIT=<full sha of the patch set> bash build.sh
 
 - `OURS_COMMIT` is required. `OURS_URL` names another place to clone it from, such as a git bundle on the server.
-- The results are in `/w/out`: the two packages, `SHA256SUMS`, `args.gn`, `versions.txt`, `sccache.stats`.
-- A rerun with the same commits keeps the prepared tree and what ninja has built; other commits start from an empty tree.
+  Put no token in it: the script runs with the trace on, so the address is printed into the log.
+- The results are in `/w/out`: the two packages, `SHA256SUMS`, `args.gn`, `versions.txt` (the commits and
+  the compilers), `sccache.stats`. The folder is emptied at the start of every run.
+- A rerun with the same commits keeps the prepared tree and what ninja has built; another commit or another pin starts
+  from an empty tree.
 - 24 GB of swap are added: the ThinLTO link is the peak of memory use.
+- A rented server is billed until it is deleted, also when the build failed or the server is switched off: copy `/w/out`,
+  then delete the server.
 
 ## The compiler cache
 Optional: `/dev/shm/sccache.env` with `SCCACHE_WEBDAV_*` lines (RAM only, owner 1000:1000, mode 600). `compile.sh`, the
@@ -19,6 +24,8 @@ half that runs in the container, reads it with the trace off, in the same block 
 `base` is compiled first: unless the statistics show writes to the WebDAV cache without errors, the build goes on without
 the cache. With it on, `use_clang_modules=false` is set (a modules compile cannot be cached): the same code, compiled
 without modules. Without it `args.gn` is upstream's with this repository's arguments.
+Adding or removing the file between two runs changes `args.gn`, and nearly everything is compiled again: decide before the
+first run. A file with another owner or mode stops the build at its start.
 
 ## What is pinned
 The two packaging commits, the source tarball and sccache by sha256, appimagetool by upstream's own check. Not pinned,

@@ -147,6 +147,6 @@ Control, the reader-mode button, the context-menu search engines.
 ## Status
 
 Every patch applies exactly, in series order, to Chromium 159.0.8154.112 with
-upstream's Linux series and with upstream's Windows series. None of these groups
-has been compiled yet. The first build of each group is the test; add one group
-at a time.
+upstream's Linux series and with upstream's Windows series. All the groups in
+`groups.txt` are compiled into the Linux and the Windows build of that version.
+A group that is new or re-picked is tested by its first build; add one at a time.

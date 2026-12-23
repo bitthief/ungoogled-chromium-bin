@@ -39,6 +39,11 @@ command line and every child process, ANGLE and Dawn through the environment
 variable `CHROMIUM_GPU_ADAPTER_BLOCKLIST`. Setting that variable yourself works
 too and is equivalent.
 
+Blocking the first adapter means the next one is taken: the browser goes on to
+the first adapter that is not on the list. It can only choose among the adapters
+the system shows to its process. Windows may show fewer in a remote session, or
+by the per-program graphics setting, than a tool such as Device Manager lists.
+
 If every adapter is on the list, no hardware adapter is chosen. The browser then
 falls back the way it does when GPU initialisation fails (software rendering,
 unless that is disabled by other switches).

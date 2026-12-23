@@ -208,7 +208,7 @@
 +// --gpu-adapter-blocklist=<vendor>:<device>[,...] (hex PCI ids, the device may
 +// be '*'): GPU adapters the browser must not create a device on. Every place
 +// that enumerates adapters skips a match with one warning. It is the opposite
-+// of --ignore-gpu-blocklist: nothing is detected, the list is the operator's.
++// of --ignore-gpu-blocklist: nothing is detected, the list is the user's.
 +//
 +// Header-only on purpose, so that media/, services/ and ui/ can use it without
 +// a new dependency edge. The list itself travels in an environment variable
