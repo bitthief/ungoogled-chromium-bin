@@ -124,15 +124,15 @@ adapter from the operating system or from other processes.
 The parse-and-match code has a standalone test (`src/`), and so has the Mesa
 d3d12 choice, which also lists a machine's DXCore adapters
 (`gpu_adapter_mesa_d3d12_test.cc`; it also runs the real DXCore enumeration and
-`ApplyToEnvironment`, and passes under clang's CFI). Patch `0005` was compiled
-into the Linux build (run 48680881375, before its CFI fix), not yet into a
-Windows one; on Windows its code is behind `BUILDFLAG(IS_LINUX)`. The DXCore
+`ApplyToEnvironment`, and passes under clang's CFI). Every patch is compiled
+into the Linux and the Windows build of 159.0.8154.112; on Windows the code of
+patch `0005` is behind `BUILDFLAG(IS_LINUX)`. The DXCore
 calls are exempt from CFI (`cfi-icall`, `cfi-vcall`, `cfi-nvcall`): they go
 through `dlsym()` and `libdxcore.so`'s vtables, which an official build's CFI
-would otherwise stop at the first call. The four ANGLE files
-that build on Linux pass a compiler syntax check against the Chromium tree.
-Everything else is first compiled by the build workflows; behaviour on real
-hardware has to be confirmed per machine with `chrome://gpu` and the log.
+would otherwise stop at the first call. That Windows build was run on a laptop
+with an AMD and an NVIDIA GPU: WebGL, WebGPU and the video encoders each took
+the adapter the list leaves. Confirm it per machine with `chrome://gpu` and the
+log.
 
 ## Layout
 

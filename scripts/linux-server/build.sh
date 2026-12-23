@@ -7,6 +7,8 @@
 # Results in /w/out. A rerun with the same inputs keeps a prepared tree and ninja's work.
 set -euxo pipefail
 V=159.0.8154.112; W=/w; R=$W/repo; OUT=$W/out
+# first of all: never an earlier run's packages beside a run that failed or was refused
+rm -rf -- "$OUT"; mkdir -p "$OUT" $W/st $W/dl
 UPSTREAM_COMMIT=ce17c04d895ea10bec896f9bad096842bae99fce; UNGOOGLED_COMMIT=f14b2da7fafc8546ae2b303fcbb5df360ecb04a3
 # our patches' commit: a required parameter, no default, so no build takes an old set
 OURS_COMMIT=${OURS_COMMIT:-}
@@ -21,9 +23,6 @@ SCCACHE_SHA256=178e37c0b0d48f8f95f72b6ea9e1f2c1327be93822dc98de36d25c851dc65c80 
 grep -qw avx2 /proc/cpuinfo || { echo "this CPU lacks AVX2: the build runs programs made for x86-64-v3" >&2; exit 2; }
 # checked before the hours of work: compile.sh reads it as the container's user, and nobody else may
 if [ -f /dev/shm/sccache.env ]; then f=$(stat -c '%u:%g %a' /dev/shm/sccache.env); [ "$f" = "1000:1000 600" ] || { echo "/dev/shm/sccache.env is $f, not 1000:1000 600" >&2; exit 2; }; fi
-mkdir -p $W/st $W/dl
-# never an earlier run's packages beside a run that failed
-rm -rf -- "$OUT"; mkdir -p "$OUT"
 KEY="$V $UPSTREAM_COMMIT $UNGOOGLED_COMMIT $OURS_COMMIT $CHROMIUM_SHA256 $SCCACHE_SHA256"
 if [ "$(cat $W/st/KEY 2>/dev/null || true)" != "$KEY" ]; then rm -f $W/st/*.done; echo "$KEY" > $W/st/KEY; fi
 
@@ -67,6 +66,7 @@ if [ ! -f $W/st/prepare.done ]; then
   touch $W/st/prepare.done; fi
 
 echo "=== compile $(date -u +%T)"
+rm -f -- "$R/build/sccache.stats"   # an earlier run's: this one may go without the cache
 cc=(); [ ! -f /dev/shm/sccache.env ] || cc=(-v /dev/shm/sccache.env:/dev/shm/sccache.env:ro -v "$W/dl/sccache:/usr/local/bin/sccache:ro")
 docker run --rm --init -u 1000:1000 -e HOME=/home/builder -e ARCH=x86_64 --ulimit nofile=65536:65536 "${cc[@]}" \
   -v $R:/repo chromium-builder:trixie-slim bash /repo/_ours/scripts/linux-server/compile.sh

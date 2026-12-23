@@ -148,5 +148,6 @@ Control, the reader-mode button, the context-menu search engines.
 
 Every patch applies exactly, in series order, to Chromium 159.0.8154.112 with
 upstream's Linux series and with upstream's Windows series. All the groups in
-`groups.txt` are compiled into the Linux and the Windows build of that version.
+`groups.txt` are compiled into the Linux and the Windows build of that version;
+`pgo` sets its argument on Linux only (upstream's Windows arguments have it).
 A group that is new or re-picked is tested by its first build; add one at a time.

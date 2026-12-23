@@ -9,14 +9,18 @@ from the last build's (sccache on or off) builds and packages again. A change to
 clear the stamps of the steps it alters by hand (`rm /w/st/<step>.done`). Our patch set is `OURS_COMMIT`, required:
 `OURS_COMMIT=<full sha> bash build.sh`. The recipe's pins are 159.0.8154.112's: `OURS_COMMIT` is a commit whose patch set
 is for that version (after 8282e90; older ones are for 158); `OURS_URL` names another place to clone it from, such as a git bundle on the server.
+Put no token in it: the script runs with the trace on, so the address is printed into the log.
+
+A rented server is billed until it is deleted, also when the build failed or the server is switched off: copy `/w/out`,
+then delete the server.
 
 ## Inputs, placed before the run
 - `/w/in/msvc-toolchain-158.tar.zst` - the MSVC toolchain and Windows SDK as Chromium's `vs_toolchain` packs them
   (made once on a Windows machine); its sha256 is `MSVC_SHA256` in the script.
 - `/w/in/<PGO_FILE>` - the PGO profile the source's `chrome/build/win64.pgo.txt` names; `PGO_FILE` and `PGO_SHA256` in
   the script (without them the build refuses to start). It is a public download:
-  `https://storage.googleapis.com/chromium-optimization-profiles/pgo_profiles/<PGO_FILE>`. The MSVC tarball is on ci-cache,
-  which answers only from inside Hetzner.
+  `https://storage.googleapis.com/chromium-optimization-profiles/pgo_profiles/<PGO_FILE>`. The MSVC tarball is
+  not published: Microsoft's licence does not allow it.
 - `/w/in/stock-files.txt` - the file list of the stock ungoogled-chromium zip of the same version, one line per file:
   its path below the zip's top folder (`chrome.exe`, `locales/en-US.pak`), a TAB, its size in bytes; sha256 pinned in
   the script (`STOCK_FILES_SHA256`). The package step refuses a zip that lacks a stock file.
@@ -24,8 +28,8 @@ is for that version (after 8282e90; older ones are for 158); `OURS_URL` names an
   `Redist/D3D/x64` copy comes first.
 - Optional: `/dev/shm/sccache.env` with `SCCACHE_WEBDAV_*` lines (RAM only; read with the trace off, so the password
   never reaches the build log) - sccache over WebDAV. With it on,
-  `use_clang_modules=false` is set (a modules compile is not cacheable), and a smoke compile must show cache writes
-  before the full build uses it.
+  `use_clang_modules=false` is set (a modules compile is not cacheable), and a smoke compile must reach the
+  cache without errors before the full build uses it.
 - `SYMBOLS=1` (the default) keeps `symbol_level=1` and ships the PDBs zstd-compressed beside the zip; the zip itself is
   the same as a release build's.
 
@@ -44,15 +48,17 @@ later child never hold
 them; the values reach sccache through a subshell's environment that execs it, never a command line. CRLF line
 ends and an `export ` prefix are taken; without ENDPOINT, USERNAME and PASSWORD the build says which name is missing and
 goes on without sccache, and the smoke check also wants the stats to name the WebDAV cache. Run
-`bash scripts/wincross/test-secret-trace.sh` and `bash scripts/wincross/test-smoke-stats.sh` (the cache check on a real
-WebDAV run's stats) before every build and after every change to the recipe: it runs that
+`bash scripts/wincross/test-steps.sh` (the stamps and the output folder), `bash scripts/wincross/test-secret-trace.sh` and `bash scripts/wincross/test-smoke-stats.sh` (the cache check on a real
+WebDAV run's stats) before every build and after every change to the recipe: the secret test runs that
 block with a seeded value and fails if the value reaches the trace, if the server does not get it, if it stays in the
 build's environment, if a line of the file runs, if `/dev/shm` is read anywhere else, if a
 `*PASSWORD*`/`*TOKEN*`/`*SECRET*` variable is expanded outside the block, or if the build prints its environment.
 A new secret goes inside that block, never anywhere else.
 
 ## Output
-`/w/out`: the zip, `SHA256SUMS`, `args.gn`, `sccache.stats`, the PDBs, `filescfg-snapshot.txt`.
+`/w/out`: the zip, `SHA256SUMS`, `args.gn`, `versions.txt` (the commits and the compilers), `sccache.stats`, the PDBs,
+`filescfg-snapshot.txt`. The folder is emptied when a step runs, so a run that fails leaves no earlier zip in it; a rerun
+with nothing to do keeps it.
 
 ## What differs from a native build
 - `snapshot_blob.bin` instead of `v8_context_snapshot.bin`: the cross-build makes no context snapshot. `FILES.cfg` leaves

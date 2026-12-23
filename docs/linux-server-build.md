@@ -10,7 +10,7 @@ upstream's own container images: its prepare step, its ninja targets, its packag
 - `OURS_COMMIT` is required. `OURS_URL` names another place to clone it from, such as a git bundle on the server.
   Put no token in it: the script runs with the trace on, so the address is printed into the log.
 - The results are in `/w/out`: the two packages, `SHA256SUMS`, `args.gn`, `versions.txt` (the commits and
-  the compilers), `sccache.stats`. The folder is emptied at the start of every run.
+  the compilers), `sccache.stats`. The folder is emptied at the start of every run, a refused one too.
 - A rerun with the same commits keeps the prepared tree and what ninja has built; another commit or another pin starts
   from an empty tree.
 - 24 GB of swap are added: the ThinLTO link is the peak of memory use.
@@ -21,7 +21,7 @@ upstream's own container images: its prepare step, its ninja targets, its packag
 Optional: `/dev/shm/sccache.env` with `SCCACHE_WEBDAV_*` lines (RAM only, owner 1000:1000, mode 600). `compile.sh`, the
 half that runs in the container, reads it with the trace off, in the same block as the Windows recipe
 ([windows-cross-build.md](windows-cross-build.md), "Secrets and the trace"), and hands it to the sccache server alone.
-`base` is compiled first: unless the statistics show writes to the WebDAV cache without errors, the build goes on without
+`base` is compiled first: unless the statistics show that it reached the WebDAV cache without errors, the build goes on without
 the cache. With it on, `use_clang_modules=false` is set (a modules compile cannot be cached): the same code, compiled
 without modules. Without it `args.gn` is upstream's with this repository's arguments.
 Adding or removing the file between two runs changes `args.gn`, and nearly everything is compiled again: decide before the
@@ -35,4 +35,5 @@ by revision, clang, Google's Rust and crubit. `versions.txt` records the compile
 ## Tests
 `bash scripts/linux-server/test-compile.sh` before a build and after a change: the secret block and the cache check are
 the Windows recipe's word for word and pass its tests, and `compile.sh` runs on stubs without a cache, with one that
-works and with one that fails.
+works and with one that fails. `bash scripts/linux-server/test-build.sh` runs `build.sh` on stubs: the credentials' owner, the
+emptied output folder, a rerun and a changed commit.
