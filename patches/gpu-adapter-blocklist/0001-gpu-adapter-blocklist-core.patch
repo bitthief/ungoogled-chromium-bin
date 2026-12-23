@@ -264,15 +264,15 @@
 +#endif  // GPU_CONFIG_GPU_ADAPTER_FILTER_H_
 --- a/gpu/config/gpu_info_collector_win.cc
 +++ b/gpu/config/gpu_info_collector_win.cc
-@@ -31,6 +31,7 @@
+@@ -32,6 +32,7 @@
  #include "base/trace_event/trace_event.h"
  #include "base/win/scoped_com_initializer.h"
  #include "build/branding_buildflags.h"
 +#include "gpu/config/gpu_adapter_filter.h"
+ #include "gpu/config/gpu_finch_features.h"
  #include "gpu/config/gpu_util.h"
  #include "third_party/microsoft_dxheaders/src/include/directx/d3d12.h"
- #include "third_party/microsoft_dxheaders/src/include/directx/dxcore.h"
-@@ -309,6 +310,10 @@
+@@ -428,6 +429,10 @@
          device.vendor_id = hardware_id.vendorID;
          device.device_id = hardware_id.deviceID;
        }
@@ -283,7 +283,7 @@
        uint64_t raw_driver_version;
        if (SUCCEEDED(dxcore_adapter->GetProperty(
                DXCoreAdapterProperty::DriverVersion, &raw_driver_version))) {
-@@ -341,10 +346,17 @@
+@@ -460,10 +465,17 @@
      return false;
  
    UINT i;
@@ -301,7 +301,7 @@
  
      GPUInfo::GPUDevice device;
      device.vendor_id = desc.VendorId;
-@@ -369,7 +381,8 @@
+@@ -490,7 +502,8 @@
        DLOG(ERROR) << "Unable to retrieve the umd version of adapter: "
                    << device.device_string << " HR: " << std::hex << hr;
      }
@@ -311,7 +311,7 @@
        gpu_info->gpu = device;
      } else {
        gpu_info->secondary_gpus.push_back(device);
-@@ -385,8 +398,10 @@
+@@ -506,8 +519,10 @@
        CHECK_EQ(S_OK, dxgi_adapter->GetDesc(&desc));
        GPUInfo::GPUDevice* device = gpu_info->FindGpuByLuid(
            desc.AdapterLuid.LowPart, desc.AdapterLuid.HighPart);
@@ -324,7 +324,7 @@
      }
      if (SUCCEEDED(dxgi_factory6->EnumAdapterByGpuPreference(
              0, DXGI_GPU_PREFERENCE_MINIMUM_POWER,
-@@ -395,12 +410,14 @@
+@@ -516,12 +531,14 @@
        CHECK_EQ(S_OK, dxgi_adapter->GetDesc(&desc));
        GPUInfo::GPUDevice* device = gpu_info->FindGpuByLuid(
            desc.AdapterLuid.LowPart, desc.AdapterLuid.HighPart);
@@ -342,7 +342,7 @@
  }
  
  // CanCreateD3D12Device returns true/false depending on whether D3D12 device
-@@ -472,10 +489,20 @@
+@@ -593,10 +610,20 @@
        return;
      }
  
@@ -366,7 +366,7 @@
      }
  
      if (!CanCreateD3D12Device(dxgi_adapter.Get())) {
-@@ -606,6 +633,10 @@
+@@ -727,6 +754,10 @@
        // Bypass Microsoft software renderer.
        continue;
      }
@@ -409,7 +409,7 @@
  #include "gpu/config/gpu_driver_bug_list.h"
  #include "gpu/config/gpu_driver_bug_workaround_type.h"
  #include "gpu/config/gpu_finch_features.h"
-@@ -257,6 +258,7 @@
+@@ -250,6 +251,7 @@
  
  // Command-line switches to propagate to the GPU process.
  static const char* const kSwitchNames[] = {
@@ -417,7 +417,7 @@
      sandbox::policy::switches::kDisableSeccompFilterSandbox,
      sandbox::policy::switches::kGpuSandboxAllowSysVShm,
      sandbox::policy::switches::kGpuSandboxFailuresFatal,
-@@ -1307,6 +1309,10 @@
+@@ -1299,6 +1301,10 @@
  }
  
  bool GpuProcessHost::LaunchGpuProcess() {

@@ -16,7 +16,7 @@
  // Use of this source code is governed by a BSD-style license that can be
  // found in the LICENSE file.
  
-@@ -229,25 +229,19 @@
+@@ -230,25 +230,19 @@
  #endif  // !BUILDFLAG(USE_PROPRIETARY_CODECS)
  
  bool IsDecoderHevcProfileSupported(const VideoType& type) {
@@ -34,22 +34,22 @@
 -    return false;
 -  }
 -#endif  // BUILDFLAG(IS_CHROMEOS)
+-  return GetSupplementalDecoderVideoProfileCache()->IsProfileSupported(
+-      type.profile);
+-#else
 +#if BUILDFLAG(ENABLE_FFMPEG_VIDEO_DECODERS)
-+  return true;
-+#else
-   return GetSupplementalDecoderVideoProfileCache()->IsProfileSupported(
-       type.profile);
--#else
--  return true;
+   return true;
 -#endif  // BUIDFLAG(PLATFORM_HAS_OPTIONAL_HEVC_DECODE_SUPPORT)
--#else
+ #else
 -  return false;
 -#endif  // BUILDFLAG(ENABLE_PLATFORM_HEVC)
++  return GetSupplementalDecoderVideoProfileCache()->IsProfileSupported(
++      type.profile);
 +#endif  // BUILDFLAG(ENABLE_FFMPEG_VIDEO_DECODERS)
  }
  
  bool IsDecoderVp9ProfileSupported(const VideoType& type) {
-@@ -318,7 +312,9 @@
+@@ -345,7 +339,9 @@
  
  bool IsDecoderDolbyAc3Eac3Supported(const AudioType& type) {
  #if BUILDFLAG(ENABLE_PLATFORM_AC3_EAC3_AUDIO)
@@ -60,7 +60,7 @@
      (BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC))
    return GetSupplementalDecoderAudioTypeCache()->IsProfileSupported(type);
  #else
-@@ -461,9 +457,10 @@
+@@ -490,9 +486,10 @@
        return IsDecoderHevcProfileSupported(type);
      case VideoCodec::kDolbyVision:
        return IsDecoderDolbyVisionProfileSupported(type);
@@ -72,7 +72,7 @@
      case VideoCodec::kMPEG4:
        return false;
    }
-@@ -580,7 +577,7 @@
+@@ -611,7 +608,7 @@
  
  bool IsDecoderBuiltInVideoCodec(VideoCodec codec) {
  #if BUILDFLAG(ENABLE_FFMPEG_VIDEO_DECODERS) && BUILDFLAG(USE_PROPRIETARY_CODECS)
@@ -189,7 +189,7 @@
  // Use of this source code is governed by a BSD-style license that can be
  // found in the LICENSE file.
  #include "media/filters/ffmpeg_video_decoder.h"
-@@ -71,19 +71,19 @@
+@@ -71,9 +71,13 @@
    // Only add more threads for those codecs that we know will benefit.
    switch (config.codec()) {
      case VideoCodec::kUnknown:
@@ -203,7 +203,8 @@
 -    case VideoCodec::kHEVC:
      case VideoCodec::kVP9:
      case VideoCodec::kAV1:
-     case VideoCodec::kDolbyVision:
+     case VideoCodec::kAV2:
+@@ -81,10 +85,6 @@
      case VideoCodec::kTheora:
      case VideoCodec::kMPEG4:
      case VideoCodec::kVP8:
@@ -214,7 +215,7 @@
        // Normalize to three threads for 1080p content, then scale linearly
        // with number of pixels.
        // Examples:
-@@ -117,8 +117,9 @@
+@@ -118,8 +118,9 @@
  
  // static
  bool FFmpegVideoDecoder::IsCodecSupported(VideoCodec codec) {

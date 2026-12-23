@@ -7,14 +7,16 @@ step, and a change of version, commits, tool versions, pins or `SYMBOLS` (0, 1 o
 with stamps and no KEY file, so a reused `/w` never keeps a step built from other inputs; a final `args.gn` that differs
 from the last build's (sccache on or off) builds and packages again. A change to the recipe itself is not in KEY:
 clear the stamps of the steps it alters by hand (`rm /w/st/<step>.done`). Our patch set is `OURS_COMMIT`, required:
-`OURS_COMMIT=<full sha> bash build.sh`.
+`OURS_COMMIT=<full sha> bash build.sh`. The recipe's pins are 159.0.8154.112's: `OURS_COMMIT` is a commit whose patch set
+is for that version (after 8282e90; older ones are for 158); `OURS_URL` names another place to clone it from, such as a git bundle on the server.
 
 ## Inputs, placed before the run
 - `/w/in/msvc-toolchain-158.tar.zst` - the MSVC toolchain and Windows SDK as Chromium's `vs_toolchain` packs them
   (made once on a Windows machine); its sha256 is `MSVC_SHA256` in the script.
 - `/w/in/<PGO_FILE>` - the PGO profile the source's `chrome/build/win64.pgo.txt` names; `PGO_FILE` and `PGO_SHA256` in
-  the script. While `MSVC_SHA256`, `PGO_FILE` and `PGO_SHA256` are empty the build refuses to start (they are filled in
-  a reviewed commit from the copy the fix-1 build verified, read from inside Hetzner, where ci-cache answers).
+  the script (without them the build refuses to start). It is a public download:
+  `https://storage.googleapis.com/chromium-optimization-profiles/pgo_profiles/<PGO_FILE>`. The MSVC tarball is on ci-cache,
+  which answers only from inside Hetzner.
 - `/w/in/stock-files.txt` - the file list of the stock ungoogled-chromium zip of the same version, one line per file:
   its path below the zip's top folder (`chrome.exe`, `locales/en-US.pak`), a TAB, its size in bytes; sha256 pinned in
   the script (`STOCK_FILES_SHA256`). The package step refuses a zip that lacks a stock file.

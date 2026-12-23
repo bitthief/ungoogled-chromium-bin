@@ -28,10 +28,10 @@ concurrency:
 env:
   # empty for a push: groups.txt of the pushed commit decides
   UCB_GROUPS: ${{ inputs.groups }}
-  # ungoogled-chromium-windows 158.0.8127.107-1.1
-  UPSTREAM_SHA: 1beacf7de96951ea34d370a499b95a21ac31292e
-  # its ungoogled-chromium submodule (158.0.8127.107-1)
-  UNGOOGLED_SHA: 643d2e496b5d3ba60edac287e2fd9a04c8d08dbf
+  # ungoogled-chromium-windows 159.0.8154.112-1.1
+  UPSTREAM_SHA: 605b889833622c8886334b148c7719ddaef1b856
+  # its ungoogled-chromium submodule (159.0.8154.112-1)
+  UNGOOGLED_SHA: f14b2da7fafc8546ae2b303fcbb5df360ecb04a3
 
 jobs:
   build-1:

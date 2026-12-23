@@ -146,7 +146,7 @@ Control, the reader-mode button, the context-menu search engines.
 
 ## Status
 
-Every patch applies exactly, in series order, to Chromium 158.0.8127.107 with
+Every patch applies exactly, in series order, to Chromium 159.0.8154.112 with
 upstream's Linux series and with upstream's Windows series. None of these groups
 has been compiled yet. The first build of each group is the test; add one group
 at a time.

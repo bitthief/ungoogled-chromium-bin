@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# test-secret-trace.sh - build.sh runs under set -x, so a secret read with the trace on lands in the build log.
+# test-secret-trace.sh [script] - build.sh (or the script named) runs under set -x, so a secret read with the trace on lands in the build log.
 # Checks: (1) the block between '# secret-read: begin' and '# secret-read: end', run under set -euxo pipefail with a
 # seeded sccache.env, prints the seeded value nowhere, hands the credentials to the sccache server only and runs
 # nothing from the file; (2) no line outside that block reads /dev/shm (source, ., cat,
 # <) or names a *PASSWORD*/*TOKEN*/*SECRET* variable; (3) the build does not print its environment (env, set,
 # printenv, declare -p, export -p).
 set -uo pipefail
-HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"; B="$HERE/build.sh"; FAILS=0
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"; B="${1:-$HERE/build.sh}"; FAILS=0
 ok() { echo "  [PASS] $1"; }; bad() { echo "  [FAIL] $1"; FAILS=$((FAILS + 1)); }
 T="$(mktemp -d)"; trap 'rm -rf -- "$T"' EXIT
 
