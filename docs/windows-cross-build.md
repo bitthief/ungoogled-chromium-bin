@@ -48,17 +48,26 @@ later child never hold
 them; the values reach sccache through a subshell's environment that execs it, never a command line. CRLF line
 ends and an `export ` prefix are taken; without ENDPOINT, USERNAME and PASSWORD the build says which name is missing and
 goes on without sccache, and the smoke check also wants the stats to name the WebDAV cache. Run
-`bash scripts/wincross/test-steps.sh` (the stamps and the output folder), `bash scripts/wincross/test-secret-trace.sh` and `bash scripts/wincross/test-smoke-stats.sh` (the cache check on a real
+`bash scripts/wincross/test-steps.sh` (the stamps, the output folder and a dropped cache), `bash scripts/wincross/test-secret-trace.sh` and `bash scripts/wincross/test-smoke-stats.sh` (the cache check on a real
 WebDAV run's stats) before every build and after every change to the recipe: the secret test runs that
 block with a seeded value and fails if the value reaches the trace, if the server does not get it, if it stays in the
 build's environment, if a line of the file runs, if `/dev/shm` is read anywhere else, if a
 `*PASSWORD*`/`*TOKEN*`/`*SECRET*` variable is expanded outside the block, or if the build prints its environment.
 A new secret goes inside that block, never anywhere else.
 
+Run `bash scripts/linux-server/test-compile.sh` too: it alone checks that the secret block and the cache check are word for
+word the Linux server recipe's, and it reads the line here that drops the cache (`test-steps.sh` runs that line on stubs). No
+CI job runs any of these tests: they run only when somebody runs them.
+
 ## Output
-`/w/out`: the zip, `SHA256SUMS`, `args.gn`, `versions.txt` (the commits and the compilers), `sccache.stats`, the PDBs,
-`filescfg-snapshot.txt`. The folder is emptied when a step runs, so a run that fails leaves no earlier zip in it; a rerun
-with nothing to do keeps it.
+`/w/out`: the zip, `SHA256SUMS`, `args.gn`, `versions.txt` (the commits and the compilers), `sccache.stats` (only
+from a build that used the cache), the PDBs, `filescfg-snapshot.txt`. The folder is emptied when a step runs, so a run that
+fails in a step leaves no earlier zip in it; a rerun with nothing to do keeps it.
+
+A run that is refused or stops before its first step keeps it too: the earlier zip is still there, and its `SHA256SUMS` is
+still valid. Examples: no full `OURS_COMMIT`, a bad `SYMBOLS`, or a rerun with the same inputs whose mount of `/w/vs` or
+`gn gen` fails. So take the zip only after a run that ended with `WINCROSS-DONE`, and check that `versions.txt` names the
+commit you asked for (`patches`).
 
 ## What differs from a native build
 - `snapshot_blob.bin` instead of `v8_context_snapshot.bin`: the cross-build makes no context snapshot. `FILES.cfg` leaves

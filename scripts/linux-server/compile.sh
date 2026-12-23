@@ -60,7 +60,7 @@ set_args() {
 }
 set_args
 if [ -n "$WRAP" ] && [ ! -f "$_build_dir/smoke.done" ]; then
-  # base must write to the cache without errors, else the build goes on without it
+  # base must be written to the cache without errors, or read from it whole, else the build goes on without it
   if timeout 1800 ninja -C out/Default base && sccache --show-stats > "$_build_dir/smoke.stats" 2>&1 && smoke_ok "$_build_dir/smoke.stats"; then
     echo SCCACHE-OK; touch "$_build_dir/smoke.done"
   else

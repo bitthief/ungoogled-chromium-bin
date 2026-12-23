@@ -36,4 +36,5 @@ by revision, clang, Google's Rust and crubit. `versions.txt` records the compile
 `bash scripts/linux-server/test-compile.sh` before a build and after a change: the secret block and the cache check are
 the Windows recipe's word for word and pass its tests, and `compile.sh` runs on stubs without a cache, with one that
 works and with one that fails. `bash scripts/linux-server/test-build.sh` runs `build.sh` on stubs: the credentials' owner, the
-emptied output folder, a rerun and a changed commit.
+emptied output folder, a rerun, a changed commit or pin, and a commit older than this recipe. It runs a copy moved to a temp
+folder and refuses (exit 2, nothing of it run) when that copy still names the real `/w`, `/dev/shm` or `/proc/cpuinfo`.
