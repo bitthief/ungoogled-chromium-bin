@@ -4,7 +4,8 @@
 set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"; FAILS=0; B="${1:-$HERE/build.sh}"
 ok() { echo "  [PASS] $1"; }; bad() { echo "  [FAIL] $1"; FAILS=$((FAILS + 1)); }
-T="$(mktemp -d)"; trap 'rm -rf -- "$T"' EXIT
+T="$(mktemp -d)" && [ -d "$T" ] || { echo "REFUSED: no temp folder; nothing was run" >&2; exit 2; }
+trap 'rm -rf -- "$T"' EXIT
 eval "$(sed -n '/^smoke_ok() {/,/^}/p' "$B")"
 declare -F smoke_ok >/dev/null && ok "smoke_ok is defined in build.sh" || { bad "smoke_ok is defined in build.sh"; echo "$FAILS failure(s)"; exit 1; }
 R="$HERE/testdata/sccache-webdav.stats"

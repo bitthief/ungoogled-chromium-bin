@@ -29,7 +29,9 @@ if [ "$(cat $W/st/KEY 2>/dev/null || true)" != "$KEY" ]; then rm -f $W/st/*.done
 export DEBIAN_FRONTEND=noninteractive
 if [ ! -f $W/st/pkgs.done ]; then
   echo "=== pkgs $(date -u +%T)"
-  apt-get update -q && apt-get install -yq git python3 curl ca-certificates xz-utils docker.io docker-buildx >/dev/null
+  # one command a line: set -e does not stop at one that fails before an &&, and the step would be stamped
+  apt-get update -q
+  apt-get install -yq git python3 curl ca-certificates xz-utils docker.io docker-buildx >/dev/null
   systemctl start docker
   # the ThinLTO link is the memory's peak: swap keeps a 32 GB server from the OOM killer
   [ -f $W/swap ] || { fallocate -l 24G $W/swap; chmod 600 $W/swap; mkswap -q $W/swap; }

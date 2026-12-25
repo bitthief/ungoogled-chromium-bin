@@ -67,7 +67,9 @@ smoke_ok() {
 }
 export DEBIAN_FRONTEND=noninteractive
 if step pkgs; then
-  apt-get update -q && apt-get install -yq git python3 python3-venv msitools e2fsprogs xz-utils zstd ninja-build gperf bison flex \
+  # one command a line: set -e does not stop at one that fails before an &&, and the step would be stamped
+  apt-get update -q
+  apt-get install -yq git python3 python3-venv msitools e2fsprogs xz-utils zstd ninja-build gperf bison flex \
     pkg-config curl ca-certificates p7zip-full unzip build-essential rsync npm golang clang-format clang lld python3-pip >/dev/null
   done_ pkgs; fi
 if step source; then
@@ -302,6 +304,9 @@ PY
     third_party/llvm-build/Release+Asserts/bin/clang --version | head -n 1; third_party/rust-toolchain/bin/rustc --version || true; } > $OUT/versions.txt
   for p in chrome.dll.pdb chrome.exe.pdb chrome_elf.dll.pdb; do if [ -f out/Default/$p ]; then zstd -q -T0 -10 -f out/Default/$p -o $OUT/$p.zst; fi; done
   # SYMBOLS=0 makes no PDBs: list what is there, never a literal *.zst
-  cd $OUT && shopt -s nullglob && sha256sum -- *.zip *.zst args.gn versions.txt > SHA256SUMS && shopt -u nullglob
+  cd $OUT
+  shopt -s nullglob
+  sha256sum -- *.zip *.zst args.gn versions.txt > SHA256SUMS
+  shopt -u nullglob
   done_ package; fi
 echo WINCROSS-DONE

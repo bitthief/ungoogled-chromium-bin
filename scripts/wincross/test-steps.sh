@@ -22,7 +22,7 @@ sound() {   # file, its steps, then the starts of lines it must hold once
   [ "$(grep -oE '(^|[^A-Za-z0-9_])step [a-z]+; then' <<< "$t" | sed 's/.*step //; s/;.*//' | tr '\n' ' ')" = "$2" ] || { echo "its steps are not '$2'"; return 1; }
   shift 2; for l in "$@"; do [ "$(grep -cF -- "@@$l" <<< "@@${t//$'\n'/$'\n'@@}")" = 1 ] || { echo "not one line that starts with '$l'"; return 1; }; done
   [ "$(grep -cE '(^|[^A-Za-z0-9_])(W|S|U|UW|IN|OUT)\+?=' <<< "$t")" = 0 ] || { echo "a folder is set"; return 1; }
-  [ "$(grep -cE '(^|[^@A-Za-z0-9_-])/w([^A-Za-z0-9_-]|$)|/dev/+shm' <<< "$t")" = 0 ] || { echo "a real /w or /dev/shm is named"; return 1; }
+  [ "$(grep -cE '(^|[^@A-Za-z0-9_])/w([^A-Za-z0-9_-]|$)|/dev/+shm' <<< "$t")" = 0 ] || { echo "a real /w or /dev/shm is named"; return 1; }
 }
 sound1() { sound "$1" "" 'mkdir -p $W/st ' 'KEY=' 'idx() ' 'step() {' 'done_() '; }
 sound2() { sound "$1" "gn smoke ninja package " 'smoke_ok() {' 'WRAP=""' 'cd $S' 'if step ninja;' 'if step package;' '  [ -n "$WRAP" ] && sccache --show-stats > $OUT/sccache.stats'; }
@@ -37,6 +37,7 @@ the stamps' last line respelled|s#^done_() {#function done_ {#
 the stamps' first line respelled|s#^mkdir -p $W/st #mkdir -p "$W/st" #
 W set among the stamps|s#^ORDER=#W=/w; &#
 the output folder by its full path|s#rm -rf -- "$OUT"#rm -rf -- /w/out#
+the output folder with /w/out as its default|s#rm -rf -- "$OUT"#rm -rf -- "${OUT:-/w/out}"#
 the ninja step respelled|s#^if step ninja;#if  step ninja;#
 the statistics' line respelled|s#> $OUT/sccache.stats#> "$OUT/sccache.stats"#
 the credentials' path respelled|s#/dev/shm/#/dev//shm/#g
@@ -80,6 +81,30 @@ build kept "$G"; is "a cache that works is kept" said SCCACHE-OK; is "  and its 
 build dropped "$D/bad.stats"; is "a cache with write errors is dropped" said SCCACHE-DROPPED; is "  and leaves no statistics and no argument" plain dropped
 DROP=package build dropped "$G"; is "  nor does a rerun that packages again" plain dropped
 DROP=gn build dropped "$G"; is "  nor one that starts before the cache's check" plain dropped
+# a command that fails inside a step stops the run and leaves no stamp: the packages' step and the end of the package step, whole,
+# on stubs (apt-get by its bare name alone, so that the stub is what runs)
+ends() { sed -n '/^if step pkgs; then$/,/ done_ pkgs; fi$/p; /^if step package; then$/p; /^  cd \$OUT/,/ done_ package; fi$/p' "$1"; }
+sound3() {
+  sound "$1" "pkgs package " '  apt-get update -q' '  cd $OUT' '  done_ pkgs; fi' '  done_ package; fi' || return 1
+  [ "$(grep -v '^ *#' "$1" | grep -cE '[^[:space:]]apt-get|command |sudo ')" = 0 ] || { echo "apt-get is not called by its bare name"; return 1; }
+}
+ends "$B" > "$D/ends"; why="$(sound3 "$D/ends")" || { echo "REFUSED: the ends of build.sh's steps are not the ones this test is for: $why. They were not run" >&2; exit 2; }
+sed 's#apt-get #/usr/bin/apt-get #' "$D/ends" > "$D/p1"; if sound3 "$D/p1" > /dev/null; then bad "refused: apt-get by its path"; else ok "refused: apt-get by its path"; fi
+printf '#!/bin/sh\necho "$1" >> "$D/log"\n[ "$1" != update ] || [ ! -e "$D/locked" ] || exit 100\n' > "$D/bin/apt-get"
+printf '#!/bin/sh\n[ ! -e "$D/full" ] || { echo cut; exit 1; }\nexec /usr/bin/sha256sum "$@"\n' > "$D/bin/sha256sum"; chmod +x "$D"/bin/*
+cat > "$D/run3" <<'E'
+set -euo pipefail
+W="$D/e"; OUT="$W/out"; mkdir -p "$W/st" "$OUT"
+done_() { echo 1 > "$W/st/$1.done"; }
+step() { [ ! -f "$W/st/$1.done" ] || return 1; rm -rf -- "$OUT"; mkdir -p "$OUT"; [ "$1" != package ] || touch "$OUT/x.zip" "$OUT/args.gn" "$OUT/versions.txt"; }
+. "$D/ends"
+E
+last() { : > "$D/log"; PATH="$D/bin:$PATH" bash "$D/run3" > "$D/out" 2>&1; rc=$?; }
+touch "$D/locked"; last; is "a package list that is not updated stops the run" [ "$rc" = 100 ]; is "  installs nothing and leaves no stamp" [ "$(cat "$D/log") $(ls "$D/e/st")" = "update " ]
+rm "$D/locked"; last; is "  so the next run installs" [ "$rc $(tr '\n' ' ' < "$D/log")" = "0 update install " ]
+is "SHA256SUMS lists the files" [ "$(wc -l < "$D/e/out/SHA256SUMS")" = 3 ]
+rm "$D/e/st/package.done"; touch "$D/full"; last; is "a sha256sum that fails stops the run" [ "$rc" != 0 ]; is "  and leaves no stamp" [ ! -e "$D/e/st/package.done" ]
+rm "$D/full"; last; is "  so the next run lists them all" [ "$rc $(wc -l < "$D/e/out/SHA256SUMS")" = "0 3" ]
 # the package step names what it was built from and lists that file
 is "the package names its commits" [ "$(sed -n '/^if step package/,$p' "$B" | grep -c 'packaging \$UW_COMMIT.*ungoogled-chromium \$U_COMMIT.*patches \$OURS_COMMIT.*symbols \$SYMBOLS\|sha256sum -- .* versions.txt > SHA256SUMS')" = 2 ]
 is "nothing goes into the output folder before the package step" [ -z "$(sed -n '/^done_() /,/^if step package/p' "$B" | grep '\$OUT')" ]

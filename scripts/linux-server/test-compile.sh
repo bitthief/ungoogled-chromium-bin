@@ -4,7 +4,8 @@
 set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"; WC="$HERE/../wincross"; FAILS=0
 ok() { echo "  [PASS] $1"; }; bad() { echo "  [FAIL] $1"; FAILS=$((FAILS + 1)); }
-T="$(mktemp -d)"; trap 'rm -rf -- "$T"' EXIT
+T="$(mktemp -d)" && [ -d "$T" ] || { echo "REFUSED: no temp folder; nothing was run" >&2; exit 2; }
+trap 'rm -rf -- "$T"' EXIT
 part() { sed -n "/$1/,/$2/p" "$3"; }
 for p in '# secret-read: begin|# secret-read: end' '^smoke_ok() {|^}'; do
   a="$(part "${p%%|*}" "${p##*|}" "$WC/build.sh")"; b="$(part "${p%%|*}" "${p##*|}" "$HERE/compile.sh")"
@@ -47,6 +48,12 @@ grep -q 'gn: .*use_clang_modules=false cc_wrapper="sccache"' "$T/cache/log" && o
 for m in chrome chromedriver; do
   run_ "no-$m" '' "$G" "$m"; r=$?
   [ "$r" != 0 ] && ! grep -qx COMPILE-DONE "$T/no-$m/out" && ok "without $m: stops" || bad "without $m: stops (rc $r)"
+done
+# no test goes on without its temp folder (as root on a server with a full /tmp its files would land in /). Only the line that
+# makes the folder is run, never the test
+for t in "$HERE"/test-*.sh "$WC"/test-*.sh; do
+  l="$(grep '^[A-Z]="$(mktemp -d)"' "$t")"
+  [ "$(grep -c . <<< "$l")" = 1 ] && [[ "$(bash -c "mktemp() { return 1; }; $l"$'\n'"echo WENT-ON" 2>&1)" == REFUSED:* ]] && ok "${t##*/} stops without a temp folder" || bad "${t##*/} stops without a temp folder"
 done
 # the Windows recipe's drop leaves neither argument
 grep -F 'echo SCCACHE-DROPPED' "$WC/build.sh" | grep -F "'/^cc_wrapper=/d'" | grep -qF "'/^use_clang_modules=/d'" && ok "the Windows recipe's drop takes both arguments out" || bad "the Windows recipe's drop takes both arguments out"
