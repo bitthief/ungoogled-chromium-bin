@@ -67,16 +67,18 @@ smoke_ok() {
 }
 export DEBIAN_FRONTEND=noninteractive
 if step pkgs; then
-  apt-get update -q && apt-get install -yq git python3 python3-venv msitools e2fsprogs xz-utils zstd ninja-build gperf bison flex \
+  # one command a line: set -e does not stop at one that fails before an &&, and the step would be stamped
+  apt-get update -q
+  apt-get install -yq git python3 python3-venv msitools e2fsprogs xz-utils zstd ninja-build gperf bison flex \
     pkg-config curl ca-certificates p7zip-full unzip build-essential rsync npm golang clang-format clang lld python3-pip >/dev/null
   done_ pkgs; fi
 if step source; then
-  cd $W && curl -fsSLo chromium-$V-lite.tar.xz https://commondatastorage.googleapis.com/chromium-browser-official/chromium-$V-lite.tar.xz
+  cd $W; curl -fsSLo chromium-$V-lite.tar.xz https://commondatastorage.googleapis.com/chromium-browser-official/chromium-$V-lite.tar.xz
   echo "$CHROMIUM_SHA256  chromium-$V-lite.tar.xz" | sha256sum -c
-  rm -rf $S && mkdir -p $S && tar -C $S --strip-components=1 -xJf chromium-$V-lite.tar.xz
+  rm -rf $S; mkdir -p $S; tar -C $S --strip-components=1 -xJf chromium-$V-lite.tar.xz
   done_ source; fi
 if step msvc; then
-  cd $IN && printf '%s  %s\n' "$MSVC_SHA256" msvc-toolchain-158.tar.zst "$PGO_SHA256" "$PGO_FILE" | sha256sum -c
+  cd $IN; printf '%s  %s\n' "$MSVC_SHA256" msvc-toolchain-158.tar.zst "$PGO_SHA256" "$PGO_FILE" | sha256sum -c
   # a rerun unpacks into an empty folder: tar over an old $W/msvc would keep files the pinned tarball lacks
   rm -rf -- "$W/msvc"
   tar -I zstd -xf $IN/msvc-toolchain-158.tar.zst -C $W
@@ -94,7 +96,7 @@ if step tlb; then
   # midl.py wants Google's prebuilt .tlb files, which pruning.list deletes: put them back from the tarball
   grep 'win_build_output.*\.tlb' $U/pruning.list > $W/st/tlb.list
   T=chromium-$V; sed "s#^#$T/#" $W/st/tlb.list > $W/st/tlb.members
-  rm -rf $W/st/tlbx && mkdir -p $W/st/tlbx && tar -xJf $W/chromium-$V-lite.tar.xz -C $W/st/tlbx -T $W/st/tlb.members
+  rm -rf $W/st/tlbx; mkdir -p $W/st/tlbx; tar -xJf $W/chromium-$V-lite.tar.xz -C $W/st/tlbx -T $W/st/tlb.members
   (cd $W/st/tlbx/$T && find . -name '*.tlb' -exec cp --parents {} $S/ \;)
   n=0; while read -r t; do [ -f "$S/$t" ] && n=$((n+1)); done < $W/st/tlb.list; want=$(wc -l < $W/st/tlb.list); echo "tlb restored: $n of $want"
   [ "$want" -gt 0 ] && [ "$n" = "$want" ] || { echo "tlb: $n of $want restored" >&2; exit 2; }
@@ -108,7 +110,7 @@ for s in ('directx-headers', 'webauthn', 'multimedia-redirection'):
     o.add_section(s); [o.set(s, k, v) for k, v in c.items(s)]
 o.write(open(sys.argv[2], 'w'))
 PY
-  rm -rf $S/third_party/microsoft_dxheaders/src && mkdir -p $S/third_party/microsoft_dxheaders/src
+  rm -rf $S/third_party/microsoft_dxheaders/src; mkdir -p $S/third_party/microsoft_dxheaders/src
   python3 $U/utils/downloads.py retrieve -i $W/win-src.ini -c $W/dl
   python3 $U/utils/downloads.py unpack -i $W/win-src.ini -c $W/dl $S
   done_ windeps; fi
@@ -131,13 +133,13 @@ if step toolchains; then
 if step domsub; then python3 $U/utils/domain_substitution.py apply -r $U/domain_regex.list -f $U/domain_substitution.list $S; done_ domsub; fi
 CB=$S/third_party/llvm-build/Release+Asserts/bin; export CC=$CB/clang CXX=$CB/clang++ AR=$CB/llvm-ar NM=$CB/llvm-nm LLVM_BIN=$CB
 if step hosttools; then
-  mkdir -p $W/dl/h && cd $W/dl/h
+  mkdir -p $W/dl/h; cd $W/dl/h
   curl -fsSLO https://nodejs.org/dist/v$NODE/node-v$NODE-linux-x64.tar.xz
   echo "$NODE_SHA256  node-v$NODE-linux-x64.tar.xz" | sha256sum -c
-  T=$S/third_party/node/linux/node-linux-x64; rm -rf $T && mkdir -p $T && tar -C $T --strip-components=1 -xJf node-v$NODE-linux-x64.tar.xz
+  T=$S/third_party/node/linux/node-linux-x64; rm -rf $T; mkdir -p $T; tar -C $T --strip-components=1 -xJf node-v$NODE-linux-x64.tar.xz
   curl -fsSLo ts.tgz https://github.com/microsoft/TypeScript/releases/download/v$TS/typescript-linux-x64.tgz
   echo "$TS_SHA256  ts.tgz" | sha256sum -c
-  T=$S/third_party/typescript/linux-amd64/src; rm -rf $T && mkdir -p $T && tar -C $T --strip-components=1 -xzf ts.tgz
+  T=$S/third_party/typescript/linux-amd64/src; rm -rf $T; mkdir -p $T; tar -C $T --strip-components=1 -xzf ts.tgz
   sed "s#typescript/windows-amd64#typescript/linux-amd64#g" $UW/patches/ungoogled-chromium/windows/windows-fix-typescript-lib-dom.patch > $W/st/lib-dom.patch
   grep -q typescript/linux-amd64 $W/st/lib-dom.patch || { echo "lib-dom: the patch no longer names typescript/windows-amd64" >&2; exit 2; }
   # a rerun of the step finds it applied: skip it then, never apply it twice
@@ -145,16 +147,16 @@ if step hosttools; then
   else patch -p1 -d $S --no-backup-if-mismatch -s < $W/st/lib-dom.patch; fi
   curl -fsSLo esb.tgz https://registry.npmjs.org/@esbuild/linux-x64/-/linux-x64-$ESBUILD.tgz
   echo "$ESBUILD_SHA256  esb.tgz" | sha256sum -c
-  T=$S/third_party/devtools-frontend/src/third_party/esbuild; mkdir -p $T && tar -C $T --strip-components=1 -xzf esb.tgz && cp $T/bin/esbuild $T/esbuild
+  T=$S/third_party/devtools-frontend/src/third_party/esbuild; mkdir -p $T; tar -C $T --strip-components=1 -xzf esb.tgz; cp $T/bin/esbuild $T/esbuild
   # devtools' node_modules/esbuild is the pinned JS package with the pinned binary beside it - never npm's registry at
   # build time and never its install script (which would fetch a binary of its own)
   curl -fsSLo esbjs.tgz https://registry.npmjs.org/esbuild/-/esbuild-$ESBUILD.tgz
   echo "$ESBUILD_JS_SHA256  esbjs.tgz" | sha256sum -c
   M=$S/third_party/devtools-frontend/src/node_modules; rm -rf $M/esbuild $M/@esbuild/linux-x64
-  mkdir -p $M/esbuild $M/@esbuild/linux-x64 && tar -C $M/esbuild --strip-components=1 -xzf esbjs.tgz && tar -C $M/@esbuild/linux-x64 --strip-components=1 -xzf esb.tgz
-  mkdir -p $S/third_party/gperf/cipd/bin && ln -sf "$(command -v gperf)" $S/third_party/gperf/cipd/bin/gperf
-  mkdir -p $S/third_party/dawn/tools/golang/linux-amd64/bin && ln -sf "$(command -v go)" $S/third_party/dawn/tools/golang/linux-amd64/bin/go
-  mkdir -p $S/buildtools/linux64-format && ln -sf "$(command -v clang-format)" $S/buildtools/linux64-format/clang-format
+  mkdir -p $M/esbuild $M/@esbuild/linux-x64; tar -C $M/esbuild --strip-components=1 -xzf esbjs.tgz; tar -C $M/@esbuild/linux-x64 --strip-components=1 -xzf esb.tgz
+  mkdir -p $S/third_party/gperf/cipd/bin; ln -sf "$(command -v gperf)" $S/third_party/gperf/cipd/bin/gperf
+  mkdir -p $S/third_party/dawn/tools/golang/linux-amd64/bin; ln -sf "$(command -v go)" $S/third_party/dawn/tools/golang/linux-amd64/bin/go
+  mkdir -p $S/buildtools/linux64-format; ln -sf "$(command -v clang-format)" $S/buildtools/linux64-format/clang-format
   grep -q "'gn.exe'" $S/tools/gn/bootstrap/bootstrap.py || { echo "bootstrap.py no longer names 'gn.exe'" >&2; exit 2; }
   sed -i "s/'gn.exe'/'gn'/g" $S/tools/gn/bootstrap/bootstrap.py
   done_ hosttools; fi
@@ -162,7 +164,7 @@ if step vsfiles; then
   mountpoint -q $W/vs || { [ -f $W/vs.img ] || { truncate -s 16G $W/vs.img; mkfs.ext4 -q -O casefold -E encoding=utf8 $W/vs.img; }; mkdir -p $W/vs; mount -o loop $W/vs.img $W/vs; }
   # emptied first, never rsync --delete: the SDK has two folders that differ in case only (References/.../Isolated[Ww]indows...), one
   # here, and --delete takes the files of the one away for the other (2026-12-23)
-  rm -rf -- "$W/vs/vs_files"; mkdir -p $W/vs/vs_files && chattr +F $W/vs/vs_files && rsync -a $W/msvc/ $W/vs/vs_files/
+  rm -rf -- "$W/vs/vs_files"; mkdir -p $W/vs/vs_files; chattr +F $W/vs/vs_files; rsync -a $W/msvc/ $W/vs/vs_files/
   # the tarball holds one MSVC version and the SDK 10.0.28000.0; anything else is a different tarball than the pin
   V2=$W/vs/vs_files; K=10.0.28000.0; mapfile -t MS < <(ls $V2/VC/Tools/MSVC)
   [ "${#MS[@]}" = 1 ] && [ -d "$V2/Windows Kits/10/Include/$K" ] || { echo "vsfiles: ${#MS[@]} MSVC versions or no SDK $K" >&2; exit 2; }
@@ -187,22 +189,22 @@ json.dump({'path': v, 'version': '2026', 'win_sdk': v + '/Windows Kits/10', 'wdk
            'runtime_dirs': [v + '/sys64', v + '/sys32', v + '/sysarm64']}, open(out, 'w'), indent=1)
 PY
   # dbghelp/dbgcore are not in the VS manifest: NuGet's DbgEng package, pinned
-  mkdir -p $W/dl/dbg && cd $W/dl/dbg && curl -fsSLo dbgeng.nupkg https://api.nuget.org/v3-flatcontainer/microsoft.debugging.platform.dbgeng/$DBGENG/microsoft.debugging.platform.dbgeng.$DBGENG.nupkg
+  mkdir -p $W/dl/dbg; cd $W/dl/dbg; curl -fsSLo dbgeng.nupkg https://api.nuget.org/v3-flatcontainer/microsoft.debugging.platform.dbgeng/$DBGENG/microsoft.debugging.platform.dbgeng.$DBGENG.nupkg
   echo "$DBGENG_SHA256  dbgeng.nupkg" | sha256sum -c
-  rm -rf x && unzip -qo dbgeng.nupkg -d x
+  rm -rf x; unzip -qo dbgeng.nupkg -d x
   K2="$V2/Windows Kits/10/Debuggers"; for a in x64:amd64 x86:x86 arm64:arm64; do mkdir -p "$K2/${a%%:*}"; cp x/content/${a##*:}/dbg*.dll "$K2/${a%%:*}/"; done
   done_ vsfiles; fi
 mountpoint -q $W/vs || mount -o loop $W/vs.img $W/vs
 if step pgo; then
   f=$(cat $S/chrome/build/win64.pgo.txt); [ "$f" = "$PGO_FILE" ] || { echo "the source names PGO profile $f, the pin is $PGO_FILE" >&2; exit 2; }
-  mkdir -p $S/chrome/build/pgo_profiles && cp "$IN/$f" $S/chrome/build/pgo_profiles/
+  mkdir -p $S/chrome/build/pgo_profiles; cp "$IN/$f" $S/chrome/build/pgo_profiles/
   echo "$PGO_SHA256  $S/chrome/build/pgo_profiles/$f" | sha256sum -c
   done_ pgo; fi
 if step sccache; then
   if [ -f /dev/shm/sccache.env ]; then
-    cd $W/dl && curl -fsSLO https://github.com/mozilla/sccache/releases/download/v$SCCACHE/sccache-v$SCCACHE-x86_64-unknown-linux-musl.tar.gz
+    cd $W/dl; curl -fsSLO https://github.com/mozilla/sccache/releases/download/v$SCCACHE/sccache-v$SCCACHE-x86_64-unknown-linux-musl.tar.gz
     echo "$SCCACHE_SHA256  sccache-v$SCCACHE-x86_64-unknown-linux-musl.tar.gz" | sha256sum -c
-    tar -xzf sccache-v$SCCACHE-x86_64-unknown-linux-musl.tar.gz && install -m755 sccache-v$SCCACHE-x86_64-unknown-linux-musl/sccache /usr/local/bin/sccache
+    tar -xzf sccache-v$SCCACHE-x86_64-unknown-linux-musl.tar.gz; install -m755 sccache-v$SCCACHE-x86_64-unknown-linux-musl/sccache /usr/local/bin/sccache
   fi
   done_ sccache; fi
 WRAP=""
@@ -302,6 +304,9 @@ PY
     third_party/llvm-build/Release+Asserts/bin/clang --version | head -n 1; third_party/rust-toolchain/bin/rustc --version || true; } > $OUT/versions.txt
   for p in chrome.dll.pdb chrome.exe.pdb chrome_elf.dll.pdb; do if [ -f out/Default/$p ]; then zstd -q -T0 -10 -f out/Default/$p -o $OUT/$p.zst; fi; done
   # SYMBOLS=0 makes no PDBs: list what is there, never a literal *.zst
-  cd $OUT && shopt -s nullglob && sha256sum -- *.zip *.zst args.gn versions.txt > SHA256SUMS && shopt -u nullglob
+  cd $OUT
+  shopt -s nullglob
+  sha256sum -- *.zip *.zst args.gn versions.txt > SHA256SUMS
+  shopt -u nullglob
   done_ package; fi
 echo WINCROSS-DONE

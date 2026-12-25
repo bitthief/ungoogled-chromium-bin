@@ -29,7 +29,9 @@ if [ "$(cat $W/st/KEY 2>/dev/null || true)" != "$KEY" ]; then rm -f $W/st/*.done
 export DEBIAN_FRONTEND=noninteractive
 if [ ! -f $W/st/pkgs.done ]; then
   echo "=== pkgs $(date -u +%T)"
-  apt-get update -q && apt-get install -yq git python3 curl ca-certificates xz-utils docker.io docker-buildx >/dev/null
+  # one command a line: set -e does not stop at one that fails before an &&, and the step would be stamped
+  apt-get update -q
+  apt-get install -yq git python3 curl ca-certificates xz-utils docker.io docker-buildx >/dev/null
   systemctl start docker
   # the ThinLTO link is the memory's peak: swap keeps a 32 GB server from the OOM killer
   [ -f $W/swap ] || { fallocate -l 24G $W/swap; chmod 600 $W/swap; mkswap -q $W/swap; }
@@ -38,7 +40,7 @@ if [ ! -f $W/st/pkgs.done ]; then
 
 if [ ! -f $W/st/source.done ]; then
   echo "=== source $(date -u +%T)"
-  cd $W/dl && curl -fsSLO https://commondatastorage.googleapis.com/chromium-browser-official/chromium-$V-lite.tar.xz
+  cd $W/dl; curl -fsSLO https://commondatastorage.googleapis.com/chromium-browser-official/chromium-$V-lite.tar.xz
   echo "$CHROMIUM_SHA256  chromium-$V-lite.tar.xz" | sha256sum -c
   curl -fsSLO https://github.com/mozilla/sccache/releases/download/v$SCCACHE/sccache-v$SCCACHE-x86_64-unknown-linux-musl.tar.gz
   echo "$SCCACHE_SHA256  sccache-v$SCCACHE-x86_64-unknown-linux-musl.tar.gz" | sha256sum -c

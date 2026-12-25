@@ -16,7 +16,7 @@ move() { sed -e '/^[[:space:]]*#/d' -e "s#W=/w;#W=$W;#" -e "s#/dev/shm/sccache.e
 moved() {
   local t; t="$(cat -- "$1")"; t="${t//"$D"/@}"
   [ "$(grep -oE '(^|[^A-Za-z0-9_])W\+?=' <<< "$t" | wc -l)" = 1 ] && grep -qE '(^|; )W=@/w;' <<< "$t" || { echo "W is not set once, to the temp folder"; return 1; }
-  [ "$(grep -cE '(^|[^@A-Za-z0-9_-])/w([^A-Za-z0-9_-]|$)' <<< "$t")" = 0 ] || { echo "a path in the real /w is left"; return 1; }
+  [ "$(grep -cE '(^|[^@A-Za-z0-9_])/w([^A-Za-z0-9_-]|$)' <<< "$t")" = 0 ] || { echo "a path in the real /w is left"; return 1; }
   grep -qF '@/sccache.env' <<< "$t" && [ "$(grep -cE '/dev/+shm|sccache\.env' <<< "${t//@\/sccache.env/}")" = 0 ] || { echo "the credentials' file is not the temp folder's"; return 1; }
   grep -qF '@/cpuinfo' <<< "$t" && [ "$(grep -c cpuinfo <<< "${t//@\/cpuinfo/}")" = 0 ] || { echo "cpuinfo is not the temp folder's"; return 1; }
 }
@@ -24,7 +24,8 @@ gate() { local why; why="$(moved "$1")" || { echo "REFUSED: the copy of build.sh
 move "$HERE/build.sh" "$D/build.sh"; gate "$D/build.sh"
 V="$(sed -n 's/^V=\([0-9.]*\);.*/\1/p' "$HERE/build.sh")"; U="$(sed -n 's/.*UNGOOGLED_COMMIT=\([0-9a-f]\{40\}\)$/\1/p' "$HERE/build.sh")"
 stub() { printf '#!/usr/bin/env bash\n%s\n' "$2" > "$D/bin/$1"; chmod +x "$D/bin/$1"; }
-for s in apt-get systemctl mkswap swapon python3 chown; do stub "$s" "echo '$s' \"\$*\" >> '$D/log'"; done
+for s in systemctl mkswap swapon python3 chown; do stub "$s" "echo '$s' \"\$*\" >> '$D/log'"; done
+stub apt-get 'echo "apt-get $*" >> "'"$D"'/log"; [ "$1" != update ] || [ ! -e "'"$D"'/locked" ] || exit 100'
 stub fallocate 'touch "${@: -1}"'
 stub stat "cat '$D/owner'"
 stub curl 'u="${@: -1}"; echo x > "${u##*/}"'
@@ -56,6 +57,7 @@ W=/w and a space|s#W=/w;#W=/w ;#
 W with /w as its default|s#W=/w;#W=${W:-/w};#
 a second W=/w|s#^V=.*#&\nW=/w#
 a folder named by its full path|s#OUT=$W/out#OUT=/w/out#
+a folder with /w/out as its default|s#OUT=$W/out#OUT=${OUT:-/w/out}#
 the credentials' path respelled|s#/dev/shm/#/dev//shm/#g
 the credentials' folder in a variable|s#/dev/shm/#$SHM/#g
 cpuinfo's path respelled|s#/proc/cpuinfo#/proc//cpuinfo#
@@ -67,6 +69,8 @@ run "$A"; is "a first run ends" [ "$rc" = 0 ]; is "  its files are listed in SHA
 is "  versions.txt names the patches' commit" grep -qx "patches $A" "$O/versions.txt"; is "  without the cache: no statistics" [ ! -e "$O/sccache.stats" ]
 old; run "$A"; is "a rerun keeps the prepared tree" [ "$rc $(steps)" = "0 0" ]; is "  and no file of the run before" [ ! -e "$O/old.tar.xz" ]
 run "$B"; is "another commit prepares again" [ "$rc $(steps)" = "0 1" ]; is "  and is the one named" grep -qx "patches $B" "$O/versions.txt"
+touch "$D/locked"; rm "$W/st/pkgs.done"; run "$B"; is "a package list that is not updated stops the run" [ "$rc $(cat "$D/log")" = "100 apt-get update -q" ]; is "  and leaves no stamp" [ ! -e "$W/st/pkgs.done" ]
+rm "$D/locked"; run "$B"; is "  so the next run installs" [ "$rc $(grep -c '^apt-get install ' "$D/log")" = "0 1" ]
 old; touch "$D/older"; run "$C"; is "a commit without compile.sh: refused, and named" [ "$rc $(grep -c "^OURS_COMMIT $C has no .*compile.sh" "$D/out")" = "2 1" ]
 is "  before the prepare step's container" [ "$(steps)" = 0 ]; is "  with an empty folder" empty
 rm "$D/older"; run "$C"; is "  and no stamp: the next run prepares" [ "$rc $(steps)" = "0 1" ]

@@ -8,7 +8,8 @@
 set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"; B="${1:-$HERE/build.sh}"; FAILS=0
 ok() { echo "  [PASS] $1"; }; bad() { echo "  [FAIL] $1"; FAILS=$((FAILS + 1)); }
-T="$(mktemp -d)"; trap 'rm -rf -- "$T"' EXIT
+T="$(mktemp -d)" && [ -d "$T" ] || { echo "REFUSED: no temp folder; nothing was run" >&2; exit 2; }
+trap 'rm -rf -- "$T"' EXIT
 
 block="$(sed -n '/# secret-read: begin/,/# secret-read: end/p' "$B")"
 [ "$(grep -c '# secret-read: begin' "$B")" = 1 ] && [ -n "$block" ] && ok "one secret-read block" || bad "one secret-read block"
