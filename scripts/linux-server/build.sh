@@ -40,7 +40,7 @@ if [ ! -f $W/st/pkgs.done ]; then
 
 if [ ! -f $W/st/source.done ]; then
   echo "=== source $(date -u +%T)"
-  cd $W/dl && curl -fsSLO https://commondatastorage.googleapis.com/chromium-browser-official/chromium-$V-lite.tar.xz
+  cd $W/dl; curl -fsSLO https://commondatastorage.googleapis.com/chromium-browser-official/chromium-$V-lite.tar.xz
   echo "$CHROMIUM_SHA256  chromium-$V-lite.tar.xz" | sha256sum -c
   curl -fsSLO https://github.com/mozilla/sccache/releases/download/v$SCCACHE/sccache-v$SCCACHE-x86_64-unknown-linux-musl.tar.gz
   echo "$SCCACHE_SHA256  sccache-v$SCCACHE-x86_64-unknown-linux-musl.tar.gz" | sha256sum -c

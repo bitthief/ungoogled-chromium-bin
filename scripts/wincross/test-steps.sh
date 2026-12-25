@@ -105,6 +105,11 @@ rm "$D/locked"; last; is "  so the next run installs" [ "$rc $(tr '\n' ' ' < "$D
 is "SHA256SUMS lists the files" [ "$(wc -l < "$D/e/out/SHA256SUMS")" = 3 ]
 rm "$D/e/st/package.done"; touch "$D/full"; last; is "a sha256sum that fails stops the run" [ "$rc" != 0 ]; is "  and leaves no stamp" [ ! -e "$D/e/st/package.done" ]
 rm "$D/full"; last; is "  so the next run lists them all" [ "$rc $(wc -l < "$D/e/out/SHA256SUMS")" = "0 3" ]
+# nor may one hide before an && (set -e goes on and the step is stamped): only a test, an if or a ( ) may stand there
+for b in "$B" "$HERE/../linux-server/build.sh"; do
+  hidden="$(grep -nE '(^ *|; *)(apt-get|cd|chattr|cp|curl|ln|mkdir|printf|rm|rsync|sha256sum|shopt|tar|unzip)( [^;|]*)? && ' "$b" | cut -d: -f1 | tr '\n' ' ')"
+  is "no command before an && in ${b#"$HERE/"}${hidden:+, lines $hidden}" [ -s "$b" -a -z "$hidden" ]
+done
 # the package step names what it was built from and lists that file
 is "the package names its commits" [ "$(sed -n '/^if step package/,$p' "$B" | grep -c 'packaging \$UW_COMMIT.*ungoogled-chromium \$U_COMMIT.*patches \$OURS_COMMIT.*symbols \$SYMBOLS\|sha256sum -- .* versions.txt > SHA256SUMS')" = 2 ]
 is "nothing goes into the output folder before the package step" [ -z "$(sed -n '/^done_() /,/^if step package/p' "$B" | grep '\$OUT')" ]
